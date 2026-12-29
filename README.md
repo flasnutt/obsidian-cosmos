@@ -1,8 +1,8 @@
-# Obsidian Cosmos
+# 3D Cosmos 
 
 Your vault as a realistic universe you can fly through.
 
-Obsidian Cosmos reads the structure of your vault and turns it into astronomy. Folders become planets, notes become
+3D Cosmos reads the structure of your vault and turns it into astronomy. Folders become planets, notes become
 their moons, and everything orbits a living star. As you write, the solar system grows into a galaxy, a group of
 galaxies, a universe and finally a multiverse. Click a moon and its note opens.
 
@@ -79,7 +79,7 @@ The plugin is not in the community catalog yet. To install it by hand:
 
 1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/flasnutt/obsidian-cosmos/releases/latest).
 2. Put them into `<your vault>/.obsidian/plugins/obsidian-cosmos/`. Create the folder if needed.
-3. In Obsidian, open **Settings → Community plugins**, reload the list and turn on **Obsidian Cosmos**.
+3. In Obsidian, open **Settings → Community plugins**, reload the list and turn on **3D Cosmos**.
 4. Click the orbit icon in the ribbon, or run **Open universe** from the command palette.
 
 ## Requirements
@@ -90,7 +90,7 @@ The plugin is not in the community catalog yet. To install it by hand:
 
 ## Settings
 
-Everything is under **Settings → Obsidian Cosmos**, and Obsidian's settings search finds each entry.
+Everything is under **Settings → 3D Cosmos**, and Obsidian's settings search finds each entry.
 
 | Page | What you can change |
 | --- | --- |
