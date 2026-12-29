@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Build output (attached to releases, never committed)
+/main.js
+/styles.css
+/.preview/
+*.tsbuildinfo
+*.map
+coverage/
+
+# Logs
+*.log
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local environment and secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Personal vault data and local test vaults
+.obsidian/
+test-vault/
+*-vault/
+/data.json
+/universe.json

@@ -1,0 +1,33 @@
+{
+  "name": "obsidian-cosmos",
+  "version": "0.1.0",
+  "description": "An explorable, astronomically styled universe generated from your Obsidian vault.",
+  "main": "main.js",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "node esbuild.config.mjs production",
+    "preview": "node esbuild.config.mjs preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "validate:manifest": "node scripts/validate.mjs manifest",
+    "validate:build": "node scripts/validate.mjs build",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run validate:manifest && npm run build && npm run validate:build",
+    "version": "node scripts/validate.mjs sync-version && git add manifest.json versions.json"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/three": "0.188.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "eslint-plugin-obsidianmd": "0.6.0",
+    "obsidian": "1.16.0",
+    "three": "0.188.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.79.0",
+    "vitest": "5.1.2"
+  }
+}
