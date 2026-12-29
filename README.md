@@ -77,7 +77,7 @@ The command **Show active note in the universe** takes you to the moon of the no
 
 The plugin is not in the community catalog yet. To install it by hand:
 
-1. Download `main.js`, `manifest.json` and `styles.css` from the latest release.
+1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/flasnutt/obsidian-cosmos/releases/latest).
 2. Put them into `<your vault>/.obsidian/plugins/obsidian-cosmos/`. Create the folder if needed.
 3. In Obsidian, open **Settings → Community plugins**, reload the list and turn on **Obsidian Cosmos**.
 4. Click the orbit icon in the ribbon, or run **Open universe** from the command palette.

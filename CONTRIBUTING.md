@@ -7,7 +7,7 @@ Thank you for helping. Bug reports, ideas and pull requests are all welcome.
 You need [Node.js](https://nodejs.org) 22 or newer.
 
 ```sh
-git clone <repository url>
+git clone https://github.com/flasnutt/obsidian-cosmos.git
 cd obsidian-cosmos
 npm ci
 ```
