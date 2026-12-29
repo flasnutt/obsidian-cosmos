@@ -19,7 +19,7 @@ import {
 } from '../types';
 import type { CosmosSettings } from '../settings/SettingsTypes';
 import { ROOT } from '../utils/Helpers';
-import { Random, TAU, clamp, hashString } from '../utils/MathUtils';
+import { Random, TAU, armAngle, clamp, hashString } from '../utils/MathUtils';
 import type { ObjectRegistry } from './ObjectRegistry';
 import { decideStage, vaultSize, type VaultMetrics } from './ProgressionManager';
 import type { VaultIndex } from './VaultScanner';
@@ -517,9 +517,6 @@ const byAge = (groups: Group[]): Group[] => groups.sort((a, b) => a.owner.order 
 
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const distance = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-
-/** Angle of a spiral arm at the given distance from the centre. The galaxy shader uses the same curve. */
-export const armAngle = (r: number, pitch: number): number => Math.log(Math.max(r, 0.02) / 0.1) / Math.tan(pitch);
 
 /**
  * Positions depend on a system's own random numbers and on the systems found before it.

@@ -1,0 +1,188 @@
+/*
+ * Obsidian Cosmos
+ * The picture is always dark, so the interface on top of it keeps its own quiet
+ * palette in every theme and borrows only fonts and sizes from Obsidian.
+ */
+.workspace-leaf-content[data-type='obsidian-cosmos'] .view-content {
+	padding: 0;
+	overflow: hidden;
+	background: #000;
+}
+
+.cosmos-root {
+	--cosmos-text: rgb(226 229 235);
+	--cosmos-faint: rgb(152 158 170);
+	--cosmos-surface: rgb(12 14 19 / 82%);
+	--cosmos-line: rgb(255 255 255 / 9%);
+	--cosmos-hover: rgb(255 255 255 / 8%);
+
+	position: relative;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	outline: none;
+	color: var(--cosmos-text);
+	background: #000;
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-small);
+	user-select: none;
+	container-type: inline-size;
+}
+
+.cosmos-root .cosmos-canvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	cursor: grab;
+	touch-action: none;
+}
+.cosmos-root .cosmos-canvas:active { cursor: grabbing; }
+.cosmos-root .cosmos-canvas.is-pointing { cursor: pointer; }
+.cosmos-root.is-off .cosmos-canvas,
+.cosmos-root.is-off .cosmos-labels { visibility: hidden; }
+
+.cosmos-root .clickable-icon { color: var(--cosmos-text); background: none; box-shadow: none; }
+.cosmos-root .clickable-icon:hover { background: var(--cosmos-hover); color: #fff; }
+.cosmos-root .clickable-icon:disabled { opacity: 0.3; pointer-events: none; }
+.cosmos-root button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+
+/* Toolbar */
+.cosmos-toolbar {
+	position: absolute;
+	inset: 0 0 auto;
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 10px 12px 28px;
+	background: linear-gradient(rgb(0 0 0 / 55%), transparent);
+	pointer-events: none;
+}
+.cosmos-toolbar-group { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.cosmos-toolbar-group > * { pointer-events: auto; }
+.cosmos-trail { display: flex; align-items: center; min-width: 0; margin-inline-start: 8px; }
+.cosmos-root .cosmos-trail-step {
+	height: auto;
+	max-width: 22ch;
+	padding: 3px 6px;
+	overflow: hidden;
+	color: var(--cosmos-faint);
+	background: none;
+	box-shadow: none;
+	font-size: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.cosmos-root .cosmos-trail-step { display: block; }
+.cosmos-root .cosmos-trail-step:hover { color: #fff; background: var(--cosmos-hover); }
+.cosmos-root .cosmos-trail-step.is-current { color: var(--cosmos-text); }
+.cosmos-trail-gap { color: rgb(255 255 255 / 25%); }
+.cosmos-toolbar .cosmos-toolbar-note { margin-inline-end: 10px; color: var(--cosmos-faint); white-space: nowrap; pointer-events: none; }
+
+/* Labels */
+.cosmos-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.cosmos-label {
+	position: absolute;
+	top: 0;
+	left: 0;
+	max-width: 30ch;
+	overflow: hidden;
+	color: var(--cosmos-text);
+	font-size: var(--font-ui-smaller);
+	line-height: 16px;
+	text-overflow: ellipsis;
+	text-shadow: 0 0 3px #000, 0 0 8px #000;
+	white-space: nowrap;
+	will-change: transform, opacity;
+}
+.cosmos-label.is-note { color: var(--cosmos-faint); }
+.cosmos-label.is-focused { color: #fff; font-size: var(--font-ui-small); }
+
+/* Panels */
+.cosmos-panel {
+	position: absolute;
+	background: var(--cosmos-surface);
+	border: 1px solid var(--cosmos-line);
+	border-radius: var(--radius-m);
+	backdrop-filter: blur(14px);
+}
+.cosmos-info {
+	top: 60px;
+	right: 14px;
+	display: flex;
+	flex-direction: column;
+	width: 280px;
+	max-height: calc(100% - 80px);
+	padding: 14px;
+}
+.cosmos-info[data-side='left'] { right: auto; left: 14px; }
+.cosmos-info[data-side='bottom'] { top: auto; bottom: 14px; left: 14px; right: auto; max-height: 50%; }
+.cosmos-info-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.cosmos-info-titles { min-width: 0; }
+.cosmos-info-kind { color: var(--cosmos-faint); font-size: var(--font-ui-smaller); }
+.cosmos-info-title { margin-top: 2px; font-size: var(--font-ui-larger); font-weight: var(--font-medium); line-height: 1.3; overflow-wrap: anywhere; user-select: text; }
+.cosmos-facts { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; margin: 12px 0 0; }
+.cosmos-facts dt { color: var(--cosmos-faint); }
+.cosmos-facts dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.cosmos-info-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.cosmos-info-actions:empty { display: none; }
+.cosmos-root .cosmos-info-actions button:not(.mod-cta) { color: var(--cosmos-text); background: var(--cosmos-hover); box-shadow: none; }
+.cosmos-info-list { min-height: 0; margin: 12px -8px -6px; padding-top: 8px; overflow-y: auto; border-top: 1px solid var(--cosmos-line); }
+.cosmos-root .cosmos-info-row {
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+	width: 100%;
+	height: auto;
+	padding: 4px 8px;
+	color: var(--cosmos-text);
+	background: none;
+	box-shadow: none;
+	font-size: inherit;
+}
+.cosmos-root .cosmos-info-row:hover { background: var(--cosmos-hover); }
+.cosmos-info-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cosmos-info-row-detail, .cosmos-info-more { flex: none; color: var(--cosmos-faint); }
+.cosmos-info-more { padding: 4px 8px; }
+
+/* Search */
+.cosmos-search { top: 56px; left: 50%; width: min(440px, calc(100% - 28px)); padding: 8px; transform: translateX(-50%); }
+.cosmos-root .cosmos-search input { width: 100%; color: var(--cosmos-text); background: rgb(255 255 255 / 6%); border-color: var(--cosmos-line); }
+.cosmos-search input::placeholder { color: var(--cosmos-faint); }
+.cosmos-search-results { max-height: 320px; margin-top: 6px; overflow-y: auto; }
+.cosmos-search-results:empty { display: none; }
+.cosmos-search-row { padding: 5px 9px; border-radius: var(--radius-s); cursor: pointer; }
+.cosmos-search-row.is-selected { background: var(--cosmos-hover); }
+.cosmos-search-title, .cosmos-search-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cosmos-search-detail, .cosmos-search-empty { color: var(--cosmos-faint); font-size: var(--font-ui-smaller); }
+.cosmos-search-empty { padding: 8px; }
+
+/* Hover details, statistics and messages */
+.cosmos-tooltip {
+	position: absolute;
+	top: 0;
+	left: 0;
+	max-width: 230px;
+	padding: 6px 9px;
+	background: var(--cosmos-surface);
+	border: 1px solid var(--cosmos-line);
+	border-radius: var(--radius-s);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 120ms;
+}
+.cosmos-tooltip.is-visible { opacity: 1; }
+.cosmos-tooltip-title { overflow-wrap: anywhere; }
+.cosmos-tooltip-detail { color: var(--cosmos-faint); font-size: var(--font-ui-smaller); }
+.cosmos-stats { position: absolute; bottom: 12px; right: 14px; color: var(--cosmos-faint); font-family: var(--font-monospace); font-size: 11px; line-height: 1.5; text-align: right; white-space: pre; pointer-events: none; }
+.cosmos-message { position: absolute; top: 50%; left: 50%; color: var(--cosmos-faint); transform: translate(-50%, -50%); pointer-events: none; }
+.cosmos-failure { padding: 40px; text-align: center; }
+
+@container (max-width: 560px) {
+	.cosmos-toolbar .cosmos-toolbar-note { display: none; }
+	.cosmos-trail-step:not(.is-current), .cosmos-trail-gap { display: none; }
+	.cosmos-info, .cosmos-info[data-side] { top: auto; right: 10px; bottom: 10px; left: 10px; width: auto; max-height: 45%; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.cosmos-tooltip { transition: none; }
+}

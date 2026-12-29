@@ -83,3 +83,6 @@ export function blackbody(kelvin: number): [number, number, number] {
 	const linear = (v: number): number => Math.pow(clamp(v, 0, 255) / 255, 2.2);
 	return [linear(r), linear(g), linear(b)];
 }
+
+/** Angle of a spiral arm at the given distance from the centre. The galaxy shader uses the same curve. */
+export const armAngle = (r: number, pitch: number): number => Math.log(Math.max(r, 0.02) / 0.1) / Math.tan(pitch);
