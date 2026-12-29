@@ -9,7 +9,7 @@ galaxies, a universe and finally a multiverse. Click a moon and its note opens.
 The plugin only reads names, sizes and dates. It never opens the contents of your notes, never changes your files and
 never connects to the internet.
 
-> Version 0.1.0 is the first development release. See [known limitations](#known-limitations).
+> Version 0.1.2 is the first development release. See [known limitations](#known-limitations).
 
 ## Screenshots
 
