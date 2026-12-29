@@ -87,9 +87,7 @@ export class CosmosEngine {
 		private readonly settings: Readonly<CosmosSettings>,
 		private readonly events: EngineEvents,
 	) {
-		this.canvas = host.ownerDocument.createElement('canvas');
-		this.canvas.className = 'cosmos-canvas';
-		host.prepend(this.canvas);
+		this.canvas = host.createEl('canvas', { cls: 'cosmos-canvas', prepend: true });
 		this.renderer = new Renderer(this.canvas);
 		this.motionQuery = this.window.matchMedia('(prefers-reduced-motion: reduce)');
 		this.start();

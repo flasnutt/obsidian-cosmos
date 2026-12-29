@@ -9,7 +9,7 @@ galaxies, a universe and finally a multiverse. Click a moon and its note opens.
 The plugin only reads names, sizes and dates. It never opens the contents of your notes, never changes your files and
 never connects to the internet.
 
-> Version 0.1.2 is the first development release. See [known limitations](#known-limitations).
+> This is an early development release. See [known limitations](#known-limitations).
 
 ## Screenshots
 
@@ -78,7 +78,7 @@ The command **Show active note in the universe** takes you to the moon of the no
 The plugin is not in the community catalog yet. To install it by hand:
 
 1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/flasnutt/obsidian-cosmos/releases/latest).
-2. Put them into `<your vault>/.obsidian/plugins/obsidian-cosmos/`. Create the folder if needed.
+2. Put them into `<your vault>/.obsidian/plugins/cosmos-universe/`. Create the folder if needed.
 3. In Obsidian, open **Settings → Community plugins**, reload the list and turn on **3D Cosmos**.
 4. Click the orbit icon in the ribbon, or run **Open universe** from the command palette.
 

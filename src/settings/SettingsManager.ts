@@ -69,7 +69,7 @@ export class SettingsManager {
 	async import(text: string): Promise<number> {
 		const data: unknown = JSON.parse(text);
 		if (typeof data !== 'object' || data === null || !('plugin' in data) || data.plugin !== 'obsidian-cosmos' || !('settings' in data))
-			throw new Error('This file is not an Obsidian Cosmos configuration.');
+			throw new Error('This file is not an 3D Cosmos configuration.');
 		const changed = this.assign(data.settings);
 		await this.commit(changed);
 		return changed.size;

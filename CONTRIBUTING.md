@@ -26,7 +26,7 @@ The preview is the quickest way to work on visuals. Choose a vault with `?vault=
 `large`, `huge` or `vast`, and override any setting in the address, as in `&stellarActivity=2`.
 
 To try the plugin in Obsidian, create a test vault, link or copy the repository to
-`<test vault>/.obsidian/plugins/obsidian-cosmos`, and run `npm run dev`. Do not develop in a vault you care about.
+`<test vault>/.obsidian/plugins/cosmos-universe`, and run `npm run dev`. Do not develop in a vault you care about.
 
 ## Test
 
@@ -66,4 +66,5 @@ Notes on shaders, learned the hard way:
 ## Releases
 
 Maintainers run `npm version minor` (or `patch`, `major`). It updates `package.json`, `manifest.json` and
-`versions.json` together and creates the tag. Pushing the tag starts the release workflow.
+`versions.json` together and creates the tag, for example `0.2.0`. Pushing the tag starts the release workflow, which
+attaches `main.js`, `manifest.json` and `styles.css`. Do not create releases by hand on GitHub: they would lack these files.

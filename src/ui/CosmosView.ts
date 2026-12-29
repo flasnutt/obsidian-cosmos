@@ -41,7 +41,7 @@ export class CosmosView extends ItemView {
 				log: (...details) => this.plugin.log(...details),
 			});
 		} catch (error) {
-			console.error('Obsidian Cosmos could not start', error);
+			console.error('3D Cosmos could not start', error);
 			this.contentEl.empty();
 			this.contentEl.createDiv({ cls: 'cosmos-failure', text: 'Cosmos needs WebGL 2, which is not available. Check that hardware acceleration is on in Obsidian under Appearance.' });
 			return;

@@ -28,7 +28,8 @@ switch (task) {
 		}
 		break;
 	case 'tag': {
-		const version = (argument ?? '').replace(/^v/, '');
+		// Obsidian looks for a release whose tag is exactly the version, without a leading "v".
+		const version = argument ?? '';
 		expect(version === manifest.version, `Tag ${argument} does not match manifest version ${manifest.version}`);
 		expect(version === pkg.version, `Tag ${argument} does not match package version ${pkg.version}`);
 		break;

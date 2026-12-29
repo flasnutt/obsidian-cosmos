@@ -139,7 +139,7 @@ export class CosmosShell {
 	private refreshMessage(): void {
 		const off = !this.host.settings.enabled;
 		this.message.toggle(off || !this.model);
-		this.message.setText(off ? 'Obsidian Cosmos is turned off in its settings.' : 'Reading the vault');
+		this.message.setText(off ? '3D Cosmos is turned off in its settings.' : 'Reading the vault');
 		this.root.toggleClass('is-off', off);
 	}
 

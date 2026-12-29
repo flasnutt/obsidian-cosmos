@@ -1,5 +1,5 @@
 /** Just enough of Obsidian for the interface to run in a normal browser page. */
-type Info = { cls?: string; text?: string; type?: string; placeholder?: string; href?: string; attr?: Record<string, string> };
+type Info = { cls?: string; text?: string; type?: string; placeholder?: string; href?: string; prepend?: boolean; attr?: Record<string, string> };
 const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
 const make = (tag: string, info?: Info): HTMLElement => {
 	const element = document.createElement(tag);
@@ -9,7 +9,7 @@ const make = (tag: string, info?: Info): HTMLElement => {
 	return element;
 };
 Object.assign(proto, {
-	createEl(this: HTMLElement, tag: string, info?: Info) { return this.appendChild(make(tag, info)); },
+	createEl(this: HTMLElement, tag: string, info?: Info) { const element = make(tag, info); if (info?.prepend) this.prepend(element); else this.append(element); return element; },
 	createDiv(this: HTMLElement, info?: Info) { return this.appendChild(make('div', info)); },
 	createSpan(this: HTMLElement, info?: Info) { return this.appendChild(make('span', info)); },
 	empty(this: HTMLElement) { this.replaceChildren(); },

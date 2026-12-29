@@ -301,7 +301,7 @@ export default class CosmosPlugin extends Plugin {
 		try {
 			return (await adapter.exists(this.registryPath)) ? JSON.parse(await adapter.read(this.registryPath)) : null;
 		} catch (error) {
-			console.warn('Obsidian Cosmos: stored identities could not be read and will be created again', error);
+			console.warn('3D Cosmos: stored identities could not be read and will be created again', error);
 			return null;
 		}
 	}
