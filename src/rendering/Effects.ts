@@ -19,7 +19,8 @@ export class Effects {
 			/* glsl */ `
 varying vec2 vUv; uniform sampler2D uMap; uniform vec2 uTexel; uniform float uFirst;
 vec3 tap(vec2 o) {
-	vec3 c = texture2D(uMap, vUv + o * uTexel).rgb;
+	// max() also turns an invalid pixel into black before the glow can spread it.
+	vec3 c = max(texture2D(uMap, vUv + o * uTexel).rgb, vec3(0.0));
 	// On the first level single bright pixels are tamed, otherwise tiny stars flicker.
 	return uFirst > 0.5 ? c / (1.0 + max(c.r, max(c.g, c.b)) * 0.25) : c;
 }

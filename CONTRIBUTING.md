@@ -1,0 +1,69 @@
+# Contributing
+
+Thank you for helping. Bug reports, ideas and pull requests are all welcome.
+
+## Set up
+
+You need [Node.js](https://nodejs.org) 22 or newer.
+
+```sh
+git clone <repository url>
+cd obsidian-cosmos
+npm ci
+```
+
+Use `npm ci` rather than `npm install`, so you get the versions in the lockfile.
+
+## Build
+
+| Command | What it does |
+| --- | --- |
+| `npm run build` | Writes the production `main.js` and `styles.css` to the repository root |
+| `npm run dev` | The same without minifying, again after every change |
+| `npm run preview` | Shows an invented vault in a normal browser page at `http://127.0.0.1:5199` |
+
+The preview is the quickest way to work on visuals. Choose a vault with `?vault=small`, `medium`,
+`large`, `huge` or `vast`, and override any setting in the address, as in `&stellarActivity=2`.
+
+To try the plugin in Obsidian, create a test vault, link or copy the repository to
+`<test vault>/.obsidian/plugins/obsidian-cosmos`, and run `npm run dev`. Do not develop in a vault you care about.
+
+## Test
+
+```sh
+npm test         # tests only
+npm run check    # types, lint, tests, manifest and build; the same as CI
+```
+
+Tests cover everything that decides *what* appears: scanning, identities, progression, generation, settings
+and the timing of stellar events. Pictures are not tested automatically, so please attach before and after
+captures to a pull request that changes how something looks.
+
+## Code conventions
+
+- TypeScript in strict mode. No `any`.
+- `src/core` (except `VaultWatcher.ts`) and `src/rendering` do not import from `obsidian`.
+- A new setting is added in three places: its type in `SettingsTypes.ts`, its default in `DefaultSettings.ts` and
+  its row in `SettingSpecs.ts`. The settings page, validation and import follow from these.
+- Everything that is allocated on the GPU is released in `dispose()`.
+- Comments explain why, not what.
+
+Notes on shaders, learned the hard way:
+
+- Put `+ uZero` into the bounds of loops that call noise functions. Otherwise Direct3D unrolls them and
+  compiling takes seconds.
+- Compile before use with `compileAsync`. A synchronous compile freezes Obsidian.
+- Inside ray marching loops, sample with `textureLod`.
+- Guard `pow()` against negative input. One invalid pixel becomes a glowing blot in the bloom pass.
+
+## Branches, commits and pull requests
+
+- Branch from `main`: `feat/<topic>`, `fix/<topic>` or `docs/<topic>`.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `feat: add ring shadows`.
+- Keep a pull request to one topic, describe what a user will notice, and make sure `npm run check` passes.
+- Never commit personal notes, vaults or keys.
+
+## Releases
+
+Maintainers run `npm version minor` (or `patch`, `major`). It updates `package.json`, `manifest.json` and
+`versions.json` together and creates the tag. Pushing the tag starts the release workflow.

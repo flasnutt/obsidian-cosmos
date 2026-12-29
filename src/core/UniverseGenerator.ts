@@ -271,7 +271,7 @@ class Generator {
 		const free = belt.map((file) => this.beltBody(file, extent, belt.length));
 		const digit = clamp(Math.floor(9.99 - (9.99 * (temperature - low)) / (high - low)), 0, 9);
 		return {
-			...this.base(folder.id, folder.name, { type: 'folder', path: folder.path }, [...planets, ...free]),
+			...this.base(folder.id, folder.path === ROOT && !isHome ? 'Vault root' : folder.name, { type: 'folder', path: folder.path }, [...planets, ...free]),
 			kind: 'system',
 			traits: {
 				temperature,

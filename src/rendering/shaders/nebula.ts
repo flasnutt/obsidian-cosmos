@@ -82,7 +82,7 @@ Gas sampleGas(vec3 p, bool coarse) {
 
 void main() {
 	vec3 d = normalize(vLocal - vEye);
-	float b = dot(vEye, d), h = b * b - dot(vEye, vEye) + 1.0;
+	float b = dot(vEye, d); vec3 nearest = vEye - b * d; float h = 1.0 - dot(nearest, nearest);
 	if (h <= 0.0) discard;
 	h = sqrt(h);
 	float t0 = max(-b - h, 0.0), t1 = -b + h;

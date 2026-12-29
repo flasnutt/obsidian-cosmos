@@ -16,6 +16,7 @@ import {
 	Vector3,
 	Vector4,
 	type IUniform,
+	type Texture,
 } from 'three';
 import type { SystemNode, Vec3 } from '../types';
 import { Random, blackbody, clamp, hashString } from '../utils/MathUtils';
@@ -64,7 +65,7 @@ export class StarBody {
 
 	constructor(
 		node: SystemNode,
-		noise: IUniform['value'],
+		noise: Texture,
 	) {
 		const { temperature, radius, activity } = node.traits;
 		this.radius = radius;

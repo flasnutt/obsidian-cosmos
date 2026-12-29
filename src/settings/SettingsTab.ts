@@ -3,7 +3,7 @@ import type CosmosPlugin from '../main';
 import { DEFAULT_SETTINGS } from './DefaultSettings';
 import { SETTING_SECTIONS, SETTING_SPECS, isAction } from './SettingSpecs';
 import { sanitize } from './SettingsManager';
-import type { ActionId, ActionSpec, CosmosSettings, SettingKey, SettingSpec } from './SettingsTypes';
+import type { ActionId, ActionSpec, SettingKey, SettingSpec } from './SettingsTypes';
 
 const UNITS = {
 	'%': (value: number): string => `${Math.round(value * 100)}%`,
@@ -40,7 +40,7 @@ export class CosmosSettingTab extends PluginSettingTab {
 	override async setControlValue(key: string, value: unknown): Promise<void> {
 		const valid = sanitize(key as SettingKey, value);
 		if (valid === undefined) return;
-		await this.cosmos.settings.update({ [key]: valid } as Partial<CosmosSettings>);
+		await this.cosmos.settings.update({ [key]: valid });
 		// Presets change several values, and some rows depend on others.
 		if (key === 'preset') this.update();
 		else this.refreshDomState();

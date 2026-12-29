@@ -231,7 +231,7 @@ export class GalaxyField {
 
 	private layerFor(node: GalaxyNode): number {
 		if (this.painted < MAP_LAYERS) {
-			this.textures.galaxyMap(node.traits, node.seed, 512, this.maps as unknown as WebGLRenderTarget, this.painted);
+			this.textures.galaxyMap(node.traits, node.seed, 512, this.maps, this.painted);
 			return this.painted++;
 		}
 		const same = [...this.galaxies.values()].filter((galaxy) => galaxy.node.traits.type === node.traits.type);

@@ -31,7 +31,7 @@ export function sanitize(key: SettingKey, value: unknown): CosmosSettings[Settin
 
 /** The single owner of the configuration. Everything else reads `current` and listens for changes. */
 export class SettingsManager {
-	readonly current: CosmosSettings = structuredClone(DEFAULT_SETTINGS) as CosmosSettings;
+	readonly current: CosmosSettings = structuredClone(DEFAULT_SETTINGS);
 	private readonly listeners = new Set<SettingsListener>();
 
 	constructor(private readonly persist: (settings: CosmosSettings) => Promise<void>) {}
@@ -47,7 +47,7 @@ export class SettingsManager {
 	}
 
 	async set<K extends SettingKey>(key: K, value: CosmosSettings[K]): Promise<void> {
-		await this.update({ [key]: value } as Partial<CosmosSettings>);
+		await this.update({ [key]: value });
 	}
 
 	async update(values: Partial<CosmosSettings>): Promise<void> {

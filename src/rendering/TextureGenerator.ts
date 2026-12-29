@@ -285,7 +285,7 @@ export class TextureGenerator {
 							for (const [target, map] of [[color, maps.color], [normal, maps.normal]] as const) {
 								set(copy, { uMap: map.texture });
 								target.texture.generateMipmaps = layer === kinds.length - 1;
-								this.pass.render(this.renderer, copy, target as unknown as WebGLRenderTarget, layer);
+								this.pass.render(this.renderer, copy, target, layer);
 							}
 							disposeMaps(maps);
 							resolve();
@@ -325,7 +325,7 @@ export class TextureGenerator {
 		const material = this.helpers.noise;
 		for (let z = 0; z < size; z++) {
 			(material.uniforms.uZ as IUniform<number>).value = (z + 0.5) / size;
-			this.pass.render(this.renderer, material, target as unknown as WebGLRenderTarget, z);
+			this.pass.render(this.renderer, material, target, z);
 		}
 		this.renderer.setRenderTarget(null);
 		this.noise = target;

@@ -259,6 +259,7 @@ export class CosmosEngine {
 		}
 		this.station = station;
 		this.journey = 0;
+		this.updateStation(station, 0);
 		if (point) {
 			station.focus = point.focus && station.scene.find(point.focus) ? point.focus : null;
 			station.controls.jump(this.anchorFor(station, station.focus), point.pose);
@@ -330,6 +331,8 @@ export class CosmosEngine {
 			next.scene.dispose();
 			return;
 		}
+		// Objects take their places before the camera decides where to look from.
+		this.updateStation(next, 0);
 		next.focus = focus && next.scene.find(focus) ? focus : null;
 		const target = next.focus ? next.scene.find(next.focus) : undefined;
 		const end = pose ?? (target ? this.closeUp(next, target) : this.homePose(next.scene));
@@ -375,7 +378,7 @@ export class CosmosEngine {
 	private limit({ controls, scene, focus }: Station): void {
 		const body = focus ? scene.find(focus) : undefined;
 		controls.minDistance = body ? body.radius * (body.node.kind === 'planet' || body.node.kind === 'moon' ? 1.18 : 1.1) : scene.closest;
-		controls.maxDistance = scene.homeDistance * 2.4;
+		controls.maxDistance = scene.homeDistance * 2.4 * this.narrowness;
 		controls.reach = scene.radius * 1.2;
 	}
 
@@ -393,7 +396,12 @@ export class CosmosEngine {
 		const angle = HOME_ANGLES[this.settings.cameraPosition];
 		// A disc seen too flat hides its arms.
 		const pitch = scene.node.kind === 'galaxy' && this.settings.cameraPosition === 'cinematic' ? 0.62 : angle.pitch;
-		return { yaw: this.clearestYaw(scene, angle.yaw, pitch), pitch, distance: scene.homeDistance * this.settings.defaultZoom };
+		return { yaw: this.clearestYaw(scene, angle.yaw, pitch), pitch, distance: scene.homeDistance * this.settings.defaultZoom * this.narrowness };
+	}
+
+	/** Tall panes show less at the sides, so the camera steps back. */
+	private get narrowness(): number {
+		return clamp((1.5 * this.host.clientHeight) / Math.max(1, this.host.clientWidth), 1, 2.4);
 	}
 
 	/** With only a few large objects, picks the direction from which none hides another. */

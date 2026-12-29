@@ -1,5 +1,5 @@
 import { Scene, Vector3, type Texture } from 'three';
-import type { GalaxyNode, MoonNode, PlanetNode, SceneNode, SystemNode } from '../../types';
+import type { MoonNode, PlanetNode, SceneNode, SystemNode } from '../../types';
 import { Random } from '../../utils/MathUtils';
 import { Backdrop } from '../Backdrop';
 import { createLight, MAX_OCCLUDERS, type LightUniforms } from '../Lighting';
@@ -56,7 +56,7 @@ export class SystemScene implements CosmosScene {
 	}
 
 	get homeDistance(): number {
-		return Math.max(this.radius * 1.5, this.node.traits.radius * 7);
+		return Math.max(this.radius * 1.32, this.node.traits.radius * 7);
 	}
 
 	get closest(): number {
@@ -73,7 +73,7 @@ export class SystemScene implements CosmosScene {
 		const { parent } = this.node;
 		if (parent?.kind === 'galaxy') {
 			const here = new Vector3(...this.node.traits.position);
-			const near = planNebulae(parent as GalaxyNode, 1.2, Date.now())
+			const near = planNebulae(parent, 1.2, Date.now())
 				.map((plan) => ({ plan, direction: new Vector3(...plan.position).sub(here) }))
 				.sort((a, b) => a.direction.lengthSq() - b.direction.lengthSq())
 				.slice(0, 3);
@@ -157,7 +157,7 @@ export class SystemScene implements CosmosScene {
 				nearest = body;
 			}
 		}
-		this.moons.update(frame);
+		this.moons.update(frame, [...this.planets.values()].map(({ body }) => body), this.planets.size);
 		// Only moons of the planet in view can cast a shadow anyone would notice.
 		const occluders = settings.shadows === 'full' && nearest && best < 60 ? this.moons.occluders(nearest).slice(0, MAX_OCCLUDERS) : [];
 		occluders.forEach((moon, i) => this.light.uOccluders.value[i]?.set(moon.position.x, moon.position.y, moon.position.z, moon.node.traits.radius));

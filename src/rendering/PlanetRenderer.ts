@@ -20,6 +20,7 @@ import {
 	ShaderMaterial,
 	SphereGeometry,
 	Vector3,
+	Vector4,
 	type Object3D,
 } from 'three';
 import type { Archetype, MoonNode, Orbit, PlanetNode } from '../types';
@@ -140,7 +141,8 @@ varying vec2 vUv; varying vec3 vWorld;
 uniform vec3 uCentre, uAir; uniform float uRadius, uHaze, uHeight, uTop, uFade, uShadows;
 ${NOISE}
 ${LIGHTING}
-vec2 hit(vec3 o, vec3 d, float r) { float b = dot(o, d), h = b * b - dot(o, o) + r * r; if (h < 0.0) return vec2(1e5, -1e5); h = sqrt(h); return vec2(-b - h, -b + h); }
+// Uses the closest approach instead of b*b - c, which loses all precision far away.
+vec2 hit(vec3 o, vec3 d, float r) { float b = dot(o, d); vec3 q = o - b * d; float h = r * r - dot(q, q); if (h < 0.0) return vec2(1e5, -1e5); h = sqrt(h); return vec2(-b - h, -b + h); }
 float density(vec3 p) { return exp(-max(length(p) - 1.0, 0.0) / uHeight); }
 void main() {
 	vec3 o = (cameraPosition - uCentre) / uRadius, d = normalize(vWorld - cameraPosition), s = normalize(-uCentre);
@@ -210,6 +212,8 @@ export class PlanetBody {
 	private cancel: (() => void) | null = null;
 	private presence = 0;
 	private leaving = false;
+	/** Too small, or not painted yet: drawn as a point together with the moons. */
+	isSpeck = true;
 	/** Orbit radius on screen; eases towards the model when neighbours come or go. */
 	private shownRadius: number;
 
@@ -318,16 +322,18 @@ export class PlanetBody {
 		this.group.scale.setScalar(traits.radius * (this.leaving ? 0.3 + 0.7 * this.presence : 1));
 
 		const spin = this.surface.quaternion.copy(this.tilt).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), traits.spin * clocks.planetSpin));
+		this.group.visible = !this.isSpeck;
 		this.normalMatrix.setFromMatrix4(this.surface.matrix.makeRotationFromQuaternion(spin));
 
 		const distance = camera.position.distanceTo(this.position);
 		const pixels = pixelRadius(traits.radius, distance, frame);
 		this.surface.geometry = pixels > 160 ? this.spheres.near : pixels > 24 ? this.spheres.mid : this.spheres.far;
 		if (this.air) this.air.geometry = this.surface.geometry;
-		this.chooseDetail(pixels, frame);
+		this.isSpeck = pixels < 1.6 || this.maps === null;
+		if (pixels >= 1.6) this.chooseDetail(pixels, frame);
 
-		const ready = this.maps !== null;
-		const goal = this.leaving || !ready ? 0 : 1;
+		const ready = !this.isSpeck;
+		const goal = this.leaving ? 0 : 1;
 		this.presence = clamp(this.presence + Math.sign(goal - this.presence) * frame.dt * 1.4, 0, 1);
 		if (this.incoming) {
 			this.swap += frame.dt * 2.5;
@@ -344,7 +350,7 @@ export class PlanetBody {
 		});
 		this.surface.visible = ready;
 		if (this.air) {
-			this.air.visible = settings.atmosphere && ready && pixels > 2;
+			this.air.visible = settings.atmosphere && ready && pixels > 5;
 			set(this.air.material, { uFade: this.presence, uShadows: shadows });
 		}
 		if (this.ring) {
@@ -472,6 +478,8 @@ const SPECK_FRAGMENT = /* glsl */ `
 varying float vLight; uniform float uFade;
 void main() { vec2 p = gl_PointCoord * 2.0 - 1.0; gl_FragColor = vec4(vec3(0.95, 0.92, 0.88) * vLight * uFade, 1.0) * smoothstep(1.0, 0.2, dot(p, p)); }`;
 
+const PLANET_SPECK = { tilt: 0, layer: 0, tint: 0.5 };
+
 class InstanceBatch {
 	readonly place: InstancedBufferAttribute;
 	readonly turn: InstancedBufferAttribute;
@@ -489,7 +497,7 @@ class InstanceBatch {
 		this.host = make();
 	}
 
-	push(p: Vector3, radius: number, moon: MoonState, spin: number, host: Vector3 | null, hostRadius: number): void {
+	push(p: Vector3, radius: number, moon: Pick<MoonState, 'tilt' | 'layer' | 'tint'>, spin: number, host: Vector3 | null, hostRadius: number): void {
 		if (this.count >= this.capacity) return;
 		const i = this.count++;
 		this.place.setXYZW(i, p.x, p.y, p.z, radius);
@@ -596,9 +604,9 @@ export class MoonField {
 		for (const [id, moon] of this.moons) if (!ids.has(id)) moon.leaving = true;
 	}
 
-	update(frame: Frame): void {
+	update(frame: Frame, planets: Iterable<PlanetBody>, planetCount: number): void {
 		const { settings, clocks, camera } = frame;
-		this.reserve(Math.min(this.moons.size, settings.maxVisible));
+		this.reserve(Math.min(this.moons.size, settings.maxVisible) + planetCount);
 		this.near.count = this.far.count = this.specks.count = 0;
 		const bias = { aggressive: 0.6, balanced: 1, detailed: 1.7 }[settings.levelOfDetail];
 		const forward = camera.getWorldDirection(new Vector3());
@@ -635,6 +643,7 @@ export class MoonField {
 			const spin = moon.node.traits.spin * clocks.moonSpin + moon.tint * TAU;
 			batch.push(moon.position, moon.node.traits.radius * moon.presence, moon, spin, moon.host?.position ?? null, moon.host?.node.traits.radius ?? 0);
 		}
+		for (const planet of planets) if (planet.isSpeck) this.specks.push(planet.position, planet.node.traits.radius * planet.opacity, PLANET_SPECK, 0, null, 0);
 		this.drawn = visible.length;
 		this.fade = Math.min(1, this.fade + frame.dt * 1.2);
 		const batches = [this.near, this.far] as const;
@@ -702,23 +711,36 @@ export class MoonField {
 	}
 }
 
-/** Thin line along an orbit, brightest just behind the planet. */
+/** Thin lines along orbits, brightest just behind the planet. The path is computed on the GPU. */
 export class OrbitLine {
 	readonly line: Line<BufferGeometry, ShaderMaterial>;
 	private static readonly SEGMENTS = 256;
+	/** The same for every orbit: positions along the path from 0 to 1. */
+	private static path: { geometry: BufferGeometry; users: number } | null = null;
 
 	constructor(private readonly body: PlanetBody) {
-		const parameter = new Float32Array(OrbitLine.SEGMENTS + 1).map((_, i) => i / OrbitLine.SEGMENTS);
-		const geometry = new BufferGeometry();
-		geometry.setAttribute('position', new BufferAttribute(new Float32Array((OrbitLine.SEGMENTS + 1) * 3), 3));
-		geometry.setAttribute('aAt', new BufferAttribute(parameter, 1));
+		if (!OrbitLine.path) {
+			const geometry = new BufferGeometry();
+			geometry.setAttribute('position', new BufferAttribute(new Float32Array((OrbitLine.SEGMENTS + 1) * 3).map((_, i) => (i % 3 === 0 ? i / 3 / OrbitLine.SEGMENTS : 0)), 3));
+			OrbitLine.path = { geometry, users: 0 };
+		}
+		OrbitLine.path.users++;
 		this.line = new Line(
-			geometry,
+			OrbitLine.path.geometry,
 			new ShaderMaterial({
-				vertexShader: `attribute float aAt; varying float vAt; varying float vDepth; void main() { vAt = aAt; vec4 v = modelViewMatrix * vec4(position, 1.0); vDepth = -v.z; gl_Position = projectionMatrix * v; }`,
+				// Mirrors orbitPosition()
+				vertexShader: /* glsl */ `varying float vAt; varying float vDepth; uniform vec4 uOrbit; uniform float uNode, uNow;
+void main() {
+	vAt = position.x;
+	float e = uOrbit.y, m = uNow + (vAt - 1.0) * 6.28318530718;
+	float a = m + 2.0 * e * sin(m) + 1.25 * e * e * sin(2.0 * m), r = uOrbit.x * (1.0 - e * e) / (1.0 + e * cos(a));
+	float x = r * cos(a), z = -r * sin(a), c = cos(uNode), s = sin(uNode), flatZ = z * cos(uOrbit.z);
+	vec4 v = viewMatrix * vec4(x * c + flatZ * s, -z * sin(uOrbit.z), -x * s + flatZ * c, 1.0);
+	vDepth = -v.z; gl_Position = projectionMatrix * v;
+}`,
 				fragmentShader: `varying float vAt; varying float vDepth; uniform float uFade; uniform float uNear;
-void main() { gl_FragColor = vec4(vec3(0.42, 0.50, 0.62) * (0.010 + 0.075 * pow(vAt, 2.5)) * uFade * smoothstep(uNear, uNear * 6.0, vDepth), 0.0); }`,
-				uniforms: { uFade: { value: 0 }, uNear: { value: 1 } },
+void main() { gl_FragColor = vec4(vec3(0.42, 0.50, 0.62) * (0.010 + 0.075 * pow(max(vAt, 0.0), 2.5)) * uFade * smoothstep(uNear, uNear * 6.0, vDepth), 0.0); }`,
+				uniforms: { uFade: { value: 0 }, uNear: { value: 1 }, uOrbit: { value: new Vector4() }, uNode: { value: 0 }, uNow: { value: 0 } },
 				...premultiplied,
 			}),
 		);
@@ -729,21 +751,21 @@ void main() { gl_FragColor = vec4(vec3(0.42, 0.50, 0.62) * (0.010 + 0.075 * pow(
 	update(frame: Frame): void {
 		this.line.visible = frame.settings.orbitLines && this.body.opacity > 0;
 		if (!this.line.visible) return;
-		const { traits } = this.body.node;
-		const position = this.line.geometry.getAttribute('position') as BufferAttribute;
-		const point = new Vector3();
-		const now = traits.orbit.phase + traits.orbit.speed * frame.clocks.orbit;
-		for (let i = 0; i <= OrbitLine.SEGMENTS; i++) {
-			const t = i / OrbitLine.SEGMENTS - 1;
-			orbitPosition({ ...traits.orbit, radius: this.body.orbitRadius, phase: now + t * TAU, speed: 0 }, 0, point);
-			position.setXYZ(i, point.x, point.y, point.z);
-		}
-		position.needsUpdate = true;
-		set(this.line.material, { uFade: this.body.opacity, uNear: traits.radius * 1.5 });
+		const { orbit, radius } = this.body.node.traits;
+		set(this.line.material, {
+			uFade: this.body.opacity,
+			uNear: radius * 1.5,
+			uNode: orbit.ascendingNode,
+			uNow: (orbit.phase + orbit.speed * frame.clocks.orbit) % TAU,
+		});
+		(this.line.material.uniforms.uOrbit?.value as Vector4).set(this.body.orbitRadius, orbit.eccentricity, orbit.inclination, 0);
 	}
 
 	dispose(): void {
-		this.line.geometry.dispose();
+		if (OrbitLine.path && --OrbitLine.path.users === 0) {
+			OrbitLine.path.geometry.dispose();
+			OrbitLine.path = null;
+		}
 		this.line.material.dispose();
 		this.line.removeFromParent();
 	}

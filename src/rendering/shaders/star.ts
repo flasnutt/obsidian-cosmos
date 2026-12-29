@@ -141,7 +141,7 @@ ${NOISE}
 ${DITHER}
 void main() {
 	vec3 o = cameraPosition / uRadius, d = normalize(vWorld - cameraPosition);
-	float b = dot(o, d), closest2 = dot(o, o) - b * b;
+	float b = dot(o, d); vec3 nearest = o - b * d; float closest2 = dot(nearest, nearest);
 	float outer2 = uOuter * uOuter;
 	if (closest2 >= outer2) discard;
 	float half1 = sqrt(outer2 - closest2);

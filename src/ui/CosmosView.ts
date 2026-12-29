@@ -51,8 +51,15 @@ export class CosmosView extends ItemView {
 		this.observer = new IntersectionObserver((entries) => shell.engine.setVisible(entries.some((entry) => entry.isIntersecting)));
 		this.observer.observe(this.contentEl);
 		this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => shell.engine.setActive(leaf === this.leaf)));
+		// Obsidian waits for this method while it restores the workspace, and reading the vault
+		// waits for the workspace. Awaiting it here would block both.
+		void this.fill(shell);
+	}
+
+	private async fill(shell: CosmosShell): Promise<void> {
 		const model = await this.plugin.ready();
-		if (model && this.shell === shell) shell.setModel(model, this.plugin.startingPoint(model));
+		if (this.shell !== shell) return;
+		if (model) shell.setModel(model, this.plugin.startingPoint(model));
 		if (this.plugin.settings.current.startingView === 'recent' && model) this.goToRecent(model);
 	}
 
