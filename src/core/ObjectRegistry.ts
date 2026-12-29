@@ -19,14 +19,20 @@ interface StoredRegistry {
 	version: 1;
 	files: [string, IdentityRecord][];
 	folders: [string, IdentityRecord][];
+	retired?: { files: [string, IdentityRecord][]; folders: [string, IdentityRecord][] };
 }
 
 type RecordMap = Map<string, IdentityRecord>;
+
+/** Identities of missing things to remember, per kind. */
+const RETIRED_LIMIT = 5000;
 
 export class ObjectRegistry {
 	private files: RecordMap = new Map();
 	private folders: RecordMap = new Map();
 	private ids = new Set<string>();
+	/** Excluded, deleted or moved out of sight. They get their identity back when they return. */
+	private retired: { files: RecordMap; folders: RecordMap } = { files: new Map(), folders: new Map() };
 
 	load(stored: unknown): void {
 		this.clear();
@@ -34,16 +40,20 @@ export class ObjectRegistry {
 		if (data?.version !== 1 || !Array.isArray(data.files) || !Array.isArray(data.folders)) return;
 		this.files = new Map(data.files);
 		this.folders = new Map(data.folders);
-		for (const map of [this.files, this.folders]) for (const record of map.values()) this.ids.add(record.id);
+		if (Array.isArray(data.retired?.files) && Array.isArray(data.retired.folders)) this.retired = { files: new Map(data.retired.files), folders: new Map(data.retired.folders) };
+		for (const map of this.all) for (const record of map.values()) this.ids.add(record.id);
 	}
 
 	serialize(): StoredRegistry {
-		return { version: 1, files: [...this.files], folders: [...this.folders] };
+		return { version: 1, files: [...this.files], folders: [...this.folders], retired: { files: [...this.retired.files], folders: [...this.retired.folders] } };
+	}
+
+	private get all(): RecordMap[] {
+		return [this.files, this.folders, this.retired.files, this.retired.folders];
 	}
 
 	clear(): void {
-		this.files.clear();
-		this.folders.clear();
+		for (const map of this.all) map.clear();
 		this.ids.clear();
 	}
 
@@ -57,7 +67,7 @@ export class ObjectRegistry {
 
 	/** Call as soon as a rename is reported, before the index is reconciled. */
 	rename(from: string, to: string): void {
-		for (const map of [this.files, this.folders]) {
+		for (const map of this.all) {
 			for (const [path, record] of [...map]) {
 				if (!isInside(path, from)) continue;
 				map.delete(path);
@@ -68,11 +78,13 @@ export class ObjectRegistry {
 
 	/** Makes the registry match the index exactly. Returns whether anything changed. */
 	reconcile(index: VaultIndex): boolean {
-		const lostFiles = this.takeMissing(this.files, index.files);
-		const lostFolders = this.takeMissing(this.folders, index.folders);
+		const changed = this.retire(this.files, this.retired.files, index.files) + this.retire(this.folders, this.retired.folders, index.folders);
+		const returned = this.restore(this.files, this.retired.files, index.files) + this.restore(this.folders, this.retired.folders, index.folders);
 		const newFiles = [...index.files.values()].filter((entry) => !this.files.has(entry.path));
 		const newFolders = [...index.folders.keys()].filter((path) => !this.folders.has(path));
-		if (lostFiles.size + lostFolders.size + newFiles.length + newFolders.length === 0) return false;
+		if (changed + returned + newFiles.length + newFolders.length === 0) return false;
+		const lostFiles = this.retired.files;
+		const lostFolders = this.retired.folders;
 
 		// Recognise files that moved while nobody was watching.
 		const byTrait = new Map<string, [string, IdentityRecord][]>();
@@ -96,6 +108,7 @@ export class ObjectRegistry {
 		}
 
 		newFolders.sort();
+		let folderOrder = nextOrder(this.folders, this.retired.folders);
 		for (const path of newFolders) {
 			const best = [...(folderVotes.get(path) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0];
 			const record = best === undefined ? undefined : lostFolders.get(best);
@@ -103,11 +116,10 @@ export class ObjectRegistry {
 				lostFolders.delete(best);
 				this.folders.set(path, record);
 			} else {
-				this.folders.set(path, this.create('folder', path, this.folders, 0, 0));
+				this.folders.set(path, this.create('folder', path, folderOrder++, 0, 0));
 			}
 		}
-		for (const record of [...lostFiles.values(), ...lostFolders.values()]) this.ids.delete(record.id);
-		let order = nextOrder(this.files);
+		let order = nextOrder(this.files, this.retired.files);
 		for (const entry of newFiles) {
 			if (this.files.has(entry.path)) continue;
 			this.files.set(entry.path, this.create('file', entry.path, order++, entry.ctime, entry.size));
@@ -116,30 +128,59 @@ export class ObjectRegistry {
 			const record = this.files.get(entry.path);
 			if (record) record.size = entry.size;
 		}
+		this.forgetOldest();
 		return true;
 	}
 
-	private takeMissing(records: RecordMap, present: ReadonlyMap<string, unknown>): RecordMap {
-		const missing: RecordMap = new Map();
+	/** Sets records aside whose path is no longer in the index. Returns how many. */
+	private retire(records: RecordMap, retired: RecordMap, present: ReadonlyMap<string, unknown>): number {
+		let count = 0;
 		for (const [path, record] of records) {
 			if (present.has(path)) continue;
-			missing.set(path, record);
 			records.delete(path);
+			retired.set(path, record);
+			count++;
 		}
-		return missing;
+		return count;
 	}
 
-	private create(type: 'file' | 'folder', path: string, order: number | RecordMap, ctime: number, size: number): IdentityRecord {
+	/** Brings records back whose path has reappeared. Returns how many. */
+	private restore(records: RecordMap, retired: RecordMap, present: ReadonlyMap<string, unknown>): number {
+		let count = 0;
+		for (const [path, record] of retired) {
+			if (!present.has(path)) continue;
+			retired.delete(path);
+			if (records.has(path)) {
+				this.ids.delete(record.id);
+				continue;
+			}
+			records.set(path, record);
+			count++;
+		}
+		return count;
+	}
+
+	private forgetOldest(): void {
+		for (const map of [this.retired.files, this.retired.folders]) {
+			for (const [path, record] of map) {
+				if (map.size <= RETIRED_LIMIT) break;
+				map.delete(path);
+				this.ids.delete(record.id);
+			}
+		}
+	}
+
+	private create(type: 'file' | 'folder', path: string, order: number, ctime: number, size: number): IdentityRecord {
 		// The path a thing was first seen under names it, so two devices agree without sharing data.
 		let id = '';
 		for (let salt = 0; id === '' || this.ids.has(id); salt++) id = type.slice(0, 2) + hashString(path, salt).toString(36);
 		this.ids.add(id);
-		return { id, order: typeof order === 'number' ? order : nextOrder(order), ctime, size };
+		return { id, order, ctime, size };
 	}
 }
 
-function nextOrder(records: RecordMap): number {
+function nextOrder(...maps: RecordMap[]): number {
 	let highest = -1;
-	for (const record of records.values()) highest = Math.max(highest, record.order);
+	for (const records of maps) for (const record of records.values()) highest = Math.max(highest, record.order);
 	return highest + 1;
 }

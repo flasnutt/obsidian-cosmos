@@ -97,6 +97,18 @@ describe('ObjectRegistry', () => {
 		expect([restored.file('New/a.md')?.id, restored.folder('New')?.id]).toEqual(ids);
 	});
 
+	it('gives excluded files and folders their identity back when they return', () => {
+		const registry = new ObjectRegistry();
+		registry.reconcile(indexOf(ENTRIES));
+		const before = JSON.stringify([registry.file('A/one.md'), registry.folder('A'), registry.folder('A/B')]);
+		registry.reconcile(indexOf(ENTRIES, { includedFolders: ['Nowhere'] }));
+		expect(registry.folder('A')).toBeUndefined();
+		const restored = new ObjectRegistry();
+		restored.load(JSON.parse(JSON.stringify(registry.serialize())));
+		restored.reconcile(indexOf(ENTRIES));
+		expect(JSON.stringify([restored.file('A/one.md'), restored.folder('A'), restored.folder('A/B')])).toBe(before);
+	});
+
 	it('ignores damaged stored data', () => {
 		const registry = new ObjectRegistry();
 		for (const bad of [null, 5, {}, { version: 1, files: 3 }]) registry.load(bad);
