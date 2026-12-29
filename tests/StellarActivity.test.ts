@@ -54,6 +54,17 @@ describe('StellarActivity', () => {
 		expect(watch('active', 120, { flareFrequency: 4 }).flares.size).toBeGreaterThan(watch('active', 120).flares.size * 2);
 	});
 
+	it('never lets two mass ejections overlap', () => {
+		for (let seed = 0; seed < 12; seed++) {
+			const star = new StellarActivity(seed, 'highly active');
+			for (let t = 0; t < 1800; t += 0.5) {
+				star.update(0.5, { ...SETTINGS, cmeFrequency: 4, stellarActivity: 2 });
+				const [a, b] = star.ejections;
+				if (a && b) expect(a.direction.reduce((sum, value, i) => sum + value * (b.direction[i] ?? 0), 0)).toBeLessThan(0.2);
+			}
+		}
+	});
+
 	it('lets flares rise fast and fade slowly', () => {
 		const at = (age: number): number => flareLight({ age, life: 10, peak: 1 });
 		expect(at(0)).toBe(0);

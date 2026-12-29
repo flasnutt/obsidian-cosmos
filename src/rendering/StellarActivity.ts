@@ -207,14 +207,18 @@ export class StellarActivity {
 	private eject(settings: ActivitySettings, at?: Vec3): void {
 		if (!settings.cmes || settings.disableExpensive || this.ejections.length >= LIMITS.ejections) return;
 		const { rng } = this;
-		const torn = at ? undefined : this.prominences.find((prominence) => prominence.erupting === 0 && prominence.shape === 'arch');
-		if (torn) torn.erupting = 0.001;
+		// Two clouds in the same part of the sky would melt into one shape.
+		const free = (d: Vec3): boolean => this.ejections.every(({ direction: o }) => o[0] * d[0] + o[1] * d[1] + o[2] * d[2] < 0.2);
+		if (at && !free(at)) return;
+		const torn = at ? undefined : this.prominences.find((prominence) => prominence.erupting === 0 && prominence.shape === 'arch' && free(normalize(add(prominence.from, prominence.to))));
 		const direction = at ?? (torn ? normalize(add(torn.from, torn.to)) : onSphere(rng.range(-0.8, 0.8), rng.next() * TAU));
+		if (!free(direction)) return;
+		if (torn) torn.erupting = 0.001;
 		this.ejections.push({
 			id: this.nextId++,
 			direction,
-			speed: rng.range(0.05, 0.12),
-			width: rng.range(0.32, 0.62),
+			speed: rng.range(0.07, 0.13),
+			width: rng.range(0.38, 0.72),
 			brightness: rng.range(0.55, 1.2),
 			age: 0,
 			life: rng.range(32, 60),

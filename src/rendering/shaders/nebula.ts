@@ -58,10 +58,10 @@ Gas sampleGas(vec3 p, bool coarse) {
 		vec3 dir = p / max(r, 1e-3);
 		// Knots and streaks point away from the dying star.
 		float rays = pow(tex(dir * 0.9 + uSeed + r * 0.05).g, 1.5) * 1.1 + pow(tex(dir * 2.7 - uSeed + r * 0.09).g, 2.0) * 0.8;
-		float s = r / (0.42 * lobes) + (mid.r - 0.5) * 0.55 + (big.r - 0.5) * 0.45 + (rays - 0.7) * 0.22;
+		float s = r / (0.42 * lobes) + (mid.r - 0.5) * 0.24 + (big.r - 0.5) * 0.16 + (rays - 0.7) * 0.16;
 		float inner = exp(-pow((s - 1.0) / 0.085, 2.0)) + 0.45 * exp(-pow((s - 0.78) / 0.05, 2.0)) * fine.g;
-		float fill = smoothstep(1.0, 0.1, s) * 0.10 * (0.4 + mid.r);
-		float outer = exp(-pow((s - 1.48) / 0.16, 2.0)) * 0.30 * rays * rays;
+		float fill = smoothstep(1.0, 0.1, s) * 0.05 * (0.4 + mid.r);
+		float outer = exp(-pow((s - 1.45) / 0.26, 2.0)) * 0.15 * rays * rays;
 		float halo = smoothstep(1.0, 0.45, r) * pow(rays, 3.0) * 0.035;
 		float web = 0.07 + 1.9 * pow(saturate(fine.g * 0.65 + tiny.g * 0.4 - 0.12), 2.2) * rays;
 		g.glow = (inner * web * 1.9 + fill + outer + halo) * smoothstep(1.0, 0.8, r) * 1.1;

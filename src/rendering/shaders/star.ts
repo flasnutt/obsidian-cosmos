@@ -251,38 +251,3 @@ void main() {
 	vec3 color = hot ? mix(uTint, pale, 0.6) : mix(dense, mix(dense, pale, 0.35), pow(across, 3.0) * clumps);
 	gl_FragColor = vec4(color * across * body * feet * vLight * uGain * uFade, 0.0);
 }`;
-
-/** An ejection has three parts: a bright leading front, a dark cavity and a dense core. */
-export const EJECTION_FRAGMENT = /* glsl */ `
-varying vec3 vObj, vWorld;
-uniform vec3 uCentre, uDir, uTint; uniform float uSize, uLight, uGain, uFade, uSeed, uAge, uRadius;
-uniform int uSteps; uniform sampler3D uNoise;
-${NOISE}
-${DITHER}
-void main() {
-	vec3 o = (cameraPosition - uCentre) / uSize, d = normalize(vWorld - cameraPosition);
-	float b = dot(o, d), h = b * b - dot(o, o) + 1.0;
-	if (h <= 0.0) discard;
-	h = sqrt(h);
-	float t0 = max(-b - h, 0.0), t1 = -b + h, dt = (t1 - t0) / float(uSteps);
-	float jitter = dither(gl_FragCoord.xy);
-	vec3 sum = vec3(0.0);
-	for (int i = 0; i < uSteps; i++) {
-		vec3 p = o + d * (t0 + dt * (float(i) + jitter));
-		vec3 world = uCentre + p * uSize;
-		if (length(world) < uRadius) break;
-		float axis = dot(p, uDir), r = length(p);
-		vec3 q = p * 0.34 + uSeed;
-		vec3 curl = textureLod3(uNoise, q * 0.8 + uAge * 0.002).rbg - 0.5;
-		vec4 n = textureLod3(uNoise, q + curl * 0.16 - uDir * uAge * 0.0025), f = textureLod3(uNoise, q * 2.9 + curl * 0.3);
-		float warped = r + (n.r - 0.5) * 0.55;
-		float front = exp(-pow((warped - 0.74) / 0.085, 2.0)) * smoothstep(-0.55, 0.45, axis);
-		float strands = smoothstep(0.36, 0.86, n.g * 0.62 + f.g * 0.45);
-		float core = exp(-pow(length(p - uDir * -0.12 + curl * 0.45) / 0.30, 2.0)) * strands * 1.9;
-		float legs = exp(-pow((length(p - uDir * axis) - 0.38 - 0.18 * axis) / 0.10, 2.0)) * smoothstep(0.25, -0.75, axis) * strands * 0.8;
-		float edge = smoothstep(1.0, 0.86, r);
-		vec3 pale = uTint * vec3(1.0, 0.86, 0.72), dense = uTint * vec3(1.0, 0.36, 0.14);
-		sum += (pale * (front * (0.12 + 1.35 * strands * f.g) + legs) + dense * core) * edge * dt;
-	}
-	gl_FragColor = vec4(sum * uLight * uGain * uFade, 0.0);
-}`;

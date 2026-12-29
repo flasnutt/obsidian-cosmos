@@ -21,12 +21,12 @@ import {
 import type { SystemNode, Vec3 } from '../types';
 import { Random, blackbody, clamp, hashString } from '../utils/MathUtils';
 import { set } from './TextureGenerator';
+import { EjectionBody } from './EjectionRenderer';
 import { PREMULTIPLIED, pixelRadius } from './PlanetRenderer';
 import type { Frame } from './Renderer';
-import { LIMITS, StellarActivity, flareLight, prominenceLight, type Ejection } from './StellarActivity';
+import { LIMITS, StellarActivity, flareLight, prominenceLight } from './StellarActivity';
 import {
 	CORONA_FRAGMENT,
-	EJECTION_FRAGMENT,
 	GLOW_FRAGMENT,
 	MAX_ARCADES,
 	STAR_FRAGMENT,
@@ -56,7 +56,7 @@ export class StarBody {
 	private readonly corona: Mesh<SphereGeometry, ShaderMaterial>;
 	private readonly glow: Mesh<SphereGeometry, ShaderMaterial>;
 	private readonly threads: ThreadField;
-	private readonly ejections: Mesh<SphereGeometry, ShaderMaterial>[];
+	private readonly ejections: EjectionBody[];
 	private readonly spots = Array.from({ length: LIMITS.regions }, () => new Vector4());
 	private readonly flares = Array.from({ length: LIMITS.flares }, () => new Vector4());
 	private readonly flareShapes = Array.from({ length: LIMITS.flares }, () => new Vector2());
@@ -106,32 +106,8 @@ export class StarBody {
 		this.corona.scale.setScalar(radius);
 		this.glow.scale.setScalar(radius);
 
-		const ball = new SphereGeometry(1.03, 32, 20);
-		this.ejections = Array.from({ length: LIMITS.ejections }, () => {
-			const mesh = new Mesh(
-				ball,
-				new ShaderMaterial({
-					...additive,
-					fragmentShader: EJECTION_FRAGMENT,
-					uniforms: {
-						...shared,
-						uSeed: { value: 0 },
-						uCentre: { value: new Vector3() },
-						uDir: { value: new Vector3() },
-						uSize: { value: 1 },
-						uLight: { value: 0 },
-						uAge: { value: 0 },
-						uGain: { value: 1.5 },
-						uSteps: { value: 32 },
-						uNoise: { value: noise },
-					},
-				}),
-			);
-			mesh.renderOrder = 6;
-			mesh.visible = false;
-			return mesh;
-		});
-		this.group.add(this.surface, this.corona, this.glow, ...this.ejections);
+		this.ejections = Array.from({ length: LIMITS.ejections }, () => new EjectionBody(shared));
+		this.group.add(this.surface, this.corona, this.glow, ...this.ejections.map(({ mesh }) => mesh));
 	}
 
 	update(frame: Frame, fade: number): void {
@@ -164,38 +140,14 @@ export class StarBody {
 		set(this.glow.material, { uFade: fade });
 
 		this.threads.update(activity, frame, common, pixels);
-		this.ejections.forEach((mesh, i) => this.placeEjection(mesh, activity.ejections[i], frame, fade));
-	}
-
-	private placeEjection(mesh: Mesh<SphereGeometry, ShaderMaterial>, ejection: Ejection | undefined, frame: Frame, fade: number): void {
-		mesh.visible = ejection !== undefined;
-		if (!ejection) return;
-		const t = ejection.age / ejection.life;
-		const direction = new Vector3(...ejection.direction).applyQuaternion(this.surface.quaternion);
-		// Accelerates away from the surface, then coasts and thins out as it grows.
-		const travelled = ejection.speed * ejection.age * (0.35 + 0.65 * Math.min(1, ejection.age / 10));
-		const size = this.radius * (0.16 + ejection.width * travelled * 1.05);
-		const centre = direction.clone().multiplyScalar(this.radius * (0.98 + travelled) + size * 0.2);
-		mesh.position.copy(centre);
-		mesh.scale.setScalar(size);
-		const thinning = 1 / (1 + 1.6 * travelled * travelled);
-		set(mesh.material, {
-			uCentre: centre,
-			uDir: direction,
-			uSize: size,
-			uSeed: ejection.seed,
-			uAge: ejection.age,
-			uLight: ejection.brightness * Math.min(1, ejection.age / 2.5) * (1 - t) ** 1.4 * thinning * 2.2,
-			uSteps: Math.round(frame.marchSteps * 0.8),
-			uFade: fade,
-		});
+		this.ejections.forEach((body, i) => body.update(activity.ejections[i], this.surface.quaternion, frame, fade));
 	}
 
 	dispose(): void {
 		this.surface.geometry.dispose();
 		this.corona.geometry.dispose();
-		for (const mesh of [this.surface, this.corona, this.glow, ...this.ejections]) mesh.material.dispose();
-		this.ejections[0]?.geometry.dispose();
+		for (const mesh of [this.surface, this.corona, this.glow]) mesh.material.dispose();
+		for (const body of this.ejections) body.dispose();
 		this.threads.dispose();
 		this.group.removeFromParent();
 	}

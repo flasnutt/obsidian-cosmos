@@ -122,7 +122,7 @@ export class NebulaBody {
 					uSaturation: { value: 0.8 },
 					uFade: { value: 0 },
 					uSeed: { value: new Vector3(rng.next() * 9, rng.next() * 9, rng.next() * 9) },
-					uShape: { value: plan.kind === 'planetary' ? new Vector3(rng.range(0, 1.1), rng.range(0, 0.45), 0) : new Vector3(rng.range(0.8, 1.3), rng.range(0.8, 1.3), rng.range(0.8, 1.3)) },
+					uShape: { value: plan.kind === 'planetary' ? new Vector3(rng.range(0.1, 0.9), rng.range(0, 0.16), 0) : new Vector3(rng.range(0.8, 1.3), rng.range(0.8, 1.3), rng.range(0.8, 1.3)) },
 					uTintA: { value: new Vector3(...outer) },
 					uTintB: { value: new Vector3(...inner) },
 					uStar: { value: new Vector3(rng.range(-0.2, 0.2), rng.range(-0.15, 0.15), rng.range(-0.2, 0.2)) },
@@ -153,10 +153,10 @@ export class NebulaBody {
 		this.mesh.renderOrder = 10 + 1000 / (1 + distance);
 		const detail = { low: 0, medium: 1, high: 2 }[settings.nebulaDetail];
 		const bias = { aggressive: 0.7, balanced: 1, detailed: 1.4 }[settings.levelOfDetail];
-		const share = clamp((pixels / (frame.pixelHeight * 0.32)) * bias, 0.25, 1);
+		const share = clamp((pixels / (frame.pixelHeight * 0.32)) * bias, 0.4, 1);
 		set(this.mesh.material, {
 			uSteps: Math.round((settings.disableExpensive ? 14 : frame.marchSteps) * share),
-			uDetail: settings.disableExpensive || pixels < 14 ? 0 : pixels < 60 ? Math.min(detail, 1) : detail,
+			uDetail: settings.disableExpensive || pixels < 10 ? 0 : pixels < 28 ? Math.min(detail, 1) : detail,
 			uTime: frame.clocks.nebula,
 			uDensity: 0.75 + 0.35 * settings.nebulaDensity,
 			uGain: GAIN[this.plan.kind] * settings.nebulaVisibility * this.light,

@@ -50,7 +50,7 @@ it. Every file and folder appears exactly once. All thresholds can be changed, a
 **What you see**
 
 - Ten kinds of planets with their own terrain, clouds, atmospheres and rings, and moons that cast shadows on them
-- Stars with moving plasma, sunspots, flares, prominences, coronal loops and mass ejections. Quiet, active and highly
+- Stars with moving plasma, sunspots, flares, prominences, coronal loops and mass ejections that stay rooted in the star. Quiet, active and highly
   active stars behave differently, and events come at irregular intervals
 - Five kinds of volumetric nebulae: emission, reflection, dark, planetary and supernova remnants
 - Spiral, barred, elliptical, lenticular and irregular galaxies with dust lanes
