@@ -3,7 +3,7 @@
  * The picture is always dark, so the interface on top of it keeps its own quiet
  * palette in every theme and borrows only fonts and sizes from Obsidian.
  */
-.workspace-leaf-content[data-type='obsidian-cosmos'] .view-content {
+.workspace-leaf-content[data-type='cosmos-universe'] .view-content {
 	padding: 0;
 	overflow: hidden;
 	background: #000;

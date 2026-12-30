@@ -19,6 +19,11 @@ switch (task) {
 		expect(manifest.description.length <= 250, 'manifest.json: "description" is longer than 250 characters');
 		expect(manifest.version === pkg.version, `Versions differ: manifest ${manifest.version}, package ${pkg.version}`);
 		expect(versions[manifest.version] === manifest.minAppVersion, 'versions.json does not list this version');
+		// Another copy of the plugin under an older id may still be loaded and hold the old view type.
+		const view = await readFile('src/ui/CosmosView.ts', 'utf8');
+		const styles = await readFile('styles/styles.css', 'utf8');
+		expect(view.includes(`VIEW_TYPE = '${manifest.id}'`), 'The view type in CosmosView.ts must equal the plugin id');
+		expect(styles.includes(`[data-type='${manifest.id}']`), 'The view selector in styles.css must use the plugin id');
 		break;
 	}
 	case 'build':

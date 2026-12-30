@@ -5,7 +5,8 @@ import type { SettingKey } from '../settings/SettingsTypes';
 import type { CosmosModel } from '../types';
 import { CosmosShell } from './CosmosShell';
 
-export const VIEW_TYPE = 'obsidian-cosmos';
+/** Must equal the plugin id: Obsidian refuses to start a plugin whose view type is already taken. */
+export const VIEW_TYPE = 'cosmos-universe';
 
 /** The Obsidian tab that holds a universe. */
 export class CosmosView extends ItemView {
