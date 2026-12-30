@@ -2,6 +2,7 @@ import type { CosmosSettings } from './SettingsTypes';
 
 export const DEFAULT_SETTINGS: Readonly<CosmosSettings> = {
 	enabled: true,
+	view: 'universe',
 	startingView: 'overview',
 	cameraPosition: 'cinematic',
 	autoSync: true,
@@ -23,6 +24,8 @@ export const DEFAULT_SETTINGS: Readonly<CosmosSettings> = {
 	planetDistribution: 'natural',
 	moonDistribution: 'natural',
 	galaxyStyle: 'mixed',
+	homeGalaxy: 'milkyWay',
+	planetModels: 'real',
 	generation: 'deterministic',
 	randomSeed: 1,
 
@@ -87,6 +90,12 @@ export const DEFAULT_SETTINGS: Readonly<CosmosSettings> = {
 	disableExpensive: false,
 	pauseWhenHidden: true,
 
+	connections: true,
+	connectionStrength: 1,
+	connectionLimit: 1500,
+	connectionPin: true,
+
+	solarScale: 'true',
 	labelPlanets: true,
 	labelMoons: true,
 	labelFolders: true,

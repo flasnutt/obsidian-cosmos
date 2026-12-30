@@ -56,6 +56,13 @@ Notes on shaders, learned the hard way:
 - Inside ray marching loops, sample with `textureLod`.
 - Guard `pow()` against negative input. One invalid pixel becomes a glowing blot in the bloom pass.
 
+## Real data
+
+- Figures in `src/data` come from the NASA planetary fact sheets, the IAU report on cartographic coordinates and the JPL
+  mean orbital elements. Tests check them against gravity, Kepler's laws and known events in the sky.
+- State in a report's `about` line what on the globe is measured and what is generated.
+- To change a map, edit `scripts/prepare-maps.py` and list the source in `assets/maps/CREDITS.md`.
+
 ## Branches, commits and pull requests
 
 - Branch from `main`: `feat/<topic>`, `fix/<topic>` or `docs/<topic>`.

@@ -1,3 +1,4 @@
+import type { GalaxyId } from '../data/galaxies';
 import type { Stage } from '../types';
 
 export type Level3 = 'low' | 'medium' | 'high';
@@ -6,6 +7,7 @@ export type Quality = Level3 | 'ultra';
 export interface CosmosSettings {
 	// General
 	enabled: boolean;
+	view: 'universe' | 'solar' | 'blackhole';
 	startingView: 'overview' | 'recent' | 'last';
 	cameraPosition: 'cinematic' | 'above' | 'edge';
 	autoSync: boolean;
@@ -28,6 +30,8 @@ export interface CosmosSettings {
 	planetDistribution: 'compact' | 'natural' | 'wide';
 	moonDistribution: 'natural' | 'flat' | 'swarm';
 	galaxyStyle: 'mixed' | 'spiral' | 'barred' | 'elliptical' | 'irregular';
+	homeGalaxy: 'natural' | GalaxyId;
+	planetModels: 'real' | 'imagined';
 	generation: 'deterministic' | 'random';
 	randomSeed: number;
 
@@ -97,7 +101,14 @@ export interface CosmosSettings {
 	disableExpensive: boolean;
 	pauseWhenHidden: boolean;
 
+	// Connections
+	connections: boolean;
+	connectionStrength: number;
+	connectionLimit: number;
+	connectionPin: boolean;
+
 	// Labels and information
+	solarScale: 'true' | 'compressed';
 	labelPlanets: boolean;
 	labelMoons: boolean;
 	labelFolders: boolean;

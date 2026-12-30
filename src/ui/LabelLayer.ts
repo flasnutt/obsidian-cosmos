@@ -72,7 +72,7 @@ export class LabelLayer {
 	private candidates(focused: CosmosNode | undefined): Candidate[] {
 		const { engine, settings } = this;
 		const { width, height } = engine.size;
-		const home = engine.scene?.id;
+		const home = engine.solarSystem ? undefined : engine.scene?.id;
 		const found: Candidate[] = [];
 		const covers: Projected[] = [];
 		for (const body of engine.bodies()) {
@@ -84,10 +84,11 @@ export class LabelLayer {
 			if (!this.allowed(node) || node.id === home) continue;
 			// Small things only introduce themselves up close.
 			const need = (node.source.type === 'file' && node.kind === 'moon' ? 2.6 : node.kind === 'system' ? 0.9 : 1.1) / settings.labelDistance;
-			const close = focused && (node.id === focused.id || node.parent?.id === focused.id);
-			const strength = node.kind === 'cluster' ? 1 : smoothstep(need * 0.8, need * 1.4, at.radius * (close ? 2.5 : 1));
+			const tied = engine.connected.has(node.id);
+			const close = tied || engine.solarSystem !== null && node.kind === 'planet' && (node.parent?.kind === 'system' || node.parent?.id === focused?.id || node.parent?.id === focused?.parent?.id) || focused && (node.id === focused.id || node.parent?.id === focused.id);
+			const strength = node.kind === 'cluster' || tied || (close && engine.solarSystem) ? 1 : smoothstep(need * 0.8, need * 1.4, at.radius * (close ? 2.5 : 1));
 			if (strength <= 0.05) continue;
-			found.push({ ...at, body, strength, rank: body.weight + at.radius * 0.6 + (node.id === focused?.id ? 1e6 : close ? 1000 : 0) });
+			found.push({ ...at, body, strength, rank: body.weight + at.radius * 0.6 + (node.id === focused?.id ? 1e6 : tied ? 5000 : close ? 1000 : 0) });
 		}
 		// Names of things behind a planet or star stay hidden with them.
 		const hidden = (item: Candidate): boolean => covers.some((cover) => cover.depth < item.depth && Math.hypot(cover.x - item.x, cover.y - item.y) < cover.radius);

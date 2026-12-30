@@ -1,4 +1,5 @@
 import { ItemView, Notice, type WorkspaceLeaf } from 'obsidian';
+import { BLACK_HOLE, SOL } from '../core/Places';
 import type CosmosPlugin from '../main';
 import type { SettingKey } from '../settings/SettingsTypes';
 import type { CosmosModel } from '../types';
@@ -38,6 +39,7 @@ export class CosmosView extends ItemView {
 				openFile: (path) => void this.plugin.openFile(path, this.leaf),
 				revealFolder: (path) => this.plugin.revealFolder(path),
 				openSettings: () => this.plugin.openSettings(),
+				setView: (view) => void this.plugin.settings.set('view', view),
 				log: (...details) => this.plugin.log(...details),
 			});
 		} catch (error) {
@@ -59,8 +61,11 @@ export class CosmosView extends ItemView {
 	private async fill(shell: CosmosShell): Promise<void> {
 		const model = await this.plugin.ready();
 		if (this.shell !== shell) return;
-		if (model) shell.setModel(model, this.plugin.startingPoint(model));
-		if (this.plugin.settings.current.startingView === 'recent' && model) this.goToRecent(model);
+		if (!model) return;
+		const { view, startingView } = this.plugin.settings.current;
+		shell.setModel(model, this.plugin.startingPoint(model), view === 'solar' ? SOL : view === 'blackhole' ? BLACK_HOLE : null);
+		shell.setLinks(this.plugin.links());
+		if (startingView === 'recent' && view === 'universe') this.goToRecent(model);
 	}
 
 	private goToRecent(model: CosmosModel): void {

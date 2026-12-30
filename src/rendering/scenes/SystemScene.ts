@@ -2,19 +2,20 @@ import { Scene, Vector3, type Texture } from 'three';
 import type { MoonNode, PlanetNode, SceneNode, SystemNode } from '../../types';
 import { Random } from '../../utils/MathUtils';
 import { Backdrop } from '../Backdrop';
+import { Glare, uncovered } from '../Glare';
 import { createLight, MAX_OCCLUDERS, type LightUniforms } from '../Lighting';
 import { NebulaBody, planNebulae, type NebulaPlan } from '../NebulaRenderer';
-import { MoonField, OrbitLine, PlanetBody, SphereSet } from '../PlanetRenderer';
+import { MoonField, OrbitLine, PlanetBody, SphereSet, pixelRadius } from '../PlanetRenderer';
 import type { Frame, Layers } from '../Renderer';
-import { StarBody } from '../StarRenderer';
-import type { TextureGenerator } from '../TextureGenerator';
+import { StarBody, starTint } from '../StarRenderer';
+import { skyFrame, type TextureGenerator } from '../TextureGenerator';
 import type { BodyView, CosmosScene } from './CosmosScene';
 
 /** How far away the nebulae of a system stand, in units of its size. */
 const NEBULA_DISTANCE = 9;
 
 export class SystemScene implements CosmosScene {
-	readonly layers: Layers = { back: new Scene(), volume: new Scene(), main: new Scene() };
+	readonly layers: Layers = { back: new Scene(), volume: new Scene(), main: new Scene(), front: new Scene() };
 	readonly centre = new Vector3();
 	private readonly spheres = new SphereSet();
 	private readonly light: LightUniforms;
@@ -24,6 +25,7 @@ export class SystemScene implements CosmosScene {
 	private readonly planets = new Map<string, { body: PlanetBody; line: OrbitLine }>();
 	private readonly nebulae: NebulaBody[];
 	private readonly starView: BodyView;
+	private readonly glare: Glare;
 	private disposed = false;
 
 	constructor(
@@ -38,10 +40,12 @@ export class SystemScene implements CosmosScene {
 		this.moons = new MoonField(this.spheres, this.light);
 		this.backdrop = new Backdrop(this.layers.back, { seed: node.seed, band: 1, stars: 1, galaxies: 0.01 }, textures);
 		this.layers.main.add(this.star.group, ...this.moons.objects);
+		this.glare = new Glare(starTint(temperature));
+		this.layers.front?.add(this.glare.mesh);
 		this.starView = { node, position: new Vector3(), radius, weight: 100 };
 		this.nebulae = this.surroundings().map(({ plan, direction, size }) => {
 			const distance = this.radius * NEBULA_DISTANCE;
-			const nebula = new NebulaBody(plan, noise, direction.multiplyScalar(distance), distance * size, 0.62);
+			const nebula = new NebulaBody(plan, noise, direction.multiplyScalar(distance), distance * size, 0.36);
 			this.layers.volume.add(nebula.mesh);
 			return nebula;
 		});
@@ -70,6 +74,9 @@ export class SystemScene implements CosmosScene {
 	/** In a galaxy the nearest nebulae appear in their true direction; a lone system gets three of its own. */
 	private surroundings(): { plan: NebulaPlan; direction: Vector3; size: number }[] {
 		const rng = new Random(this.node.seed + 31);
+		// Gas and dust gather in the band of the galaxy, so that is where nebulae appear in the sky.
+		const { axis, core } = skyFrame(this.node.seed);
+		const along = new Vector3().crossVectors(axis, core);
 		const { parent } = this.node;
 		if (parent?.kind === 'galaxy') {
 			const here = new Vector3(...this.node.traits.position);
@@ -79,8 +86,9 @@ export class SystemScene implements CosmosScene {
 				.slice(0, 3);
 			if (near.length > 0) {
 				return near.map(({ plan, direction }) => {
-					const size = Math.min(0.62, Math.max(0.2, (plan.radius / Math.max(direction.length(), 0.02)) * 1.6));
+					const size = Math.min(0.42, Math.max(0.05, (plan.radius / Math.max(direction.length(), 0.02)) * 1.6)) * (plan.kind === 'planetary' ? 0.3 : 1);
 					if (direction.lengthSq() < 1e-6) direction.set(...rng.direction());
+					direction.normalize().addScaledVector(axis, -direction.dot(axis) * 0.85);
 					return { plan, direction: direction.normalize(), size };
 				});
 			}
@@ -90,8 +98,8 @@ export class SystemScene implements CosmosScene {
 			const a = angle + i * 1.75;
 			return {
 				plan: { id: `${this.node.id}:${kind}`, kind, position: [0, 0, 0], radius: 1, seed: (this.node.seed + i * 101) % 9973 },
-				direction: new Vector3(Math.cos(a), rng.range(-0.28, 0.34), Math.sin(a)).normalize(),
-				size: { emission: 0.56, reflection: 0.38, dark: 0.36, planetary: 0.1 }[kind],
+				direction: core.clone().multiplyScalar(Math.cos(a)).addScaledVector(along, Math.sin(a)).addScaledVector(axis, rng.range(-0.12, 0.12)).normalize(),
+				size: { emission: 0.36, reflection: 0.24, dark: 0.34, planetary: 0.045 }[kind],
 			};
 		});
 	}
@@ -163,6 +171,10 @@ export class SystemScene implements CosmosScene {
 		occluders.forEach((moon, i) => this.light.uOccluders.value[i]?.set(moon.position.x, moon.position.y, moon.position.z, moon.node.traits.radius));
 		this.light.uOccluderCount.value = occluders.length;
 		this.star.update(frame, 1);
+		const { position } = frame.camera;
+		const bodies = [...this.planets.values()].map(({ body }) => ({ position: body.position, radius: body.node.traits.radius }));
+		const { radius } = this.starView;
+		this.glare.update(frame, this.starView.position, pixelRadius(radius, position.length(), frame), uncovered(position, radius, bodies), 0.55);
 		for (const nebula of this.nebulae) nebula.update(frame);
 	}
 
@@ -189,6 +201,7 @@ export class SystemScene implements CosmosScene {
 		for (const nebula of this.nebulae) nebula.dispose();
 		this.moons.dispose();
 		this.star.dispose();
+		this.glare.dispose();
 		this.backdrop.dispose();
 		this.spheres.dispose();
 	}

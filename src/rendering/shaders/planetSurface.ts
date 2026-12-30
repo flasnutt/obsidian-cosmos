@@ -6,15 +6,8 @@ import { NOISE } from './noise';
  * Every kind defines `terrain` (height) and `paint` (colour, roughness, extra).
  * The extra channel holds clouds, or glowing lava on volcanic worlds.
  */
-const COMMON = /* glsl */ `
-varying vec2 vUv;
-uniform vec3 uSeed;
-uniform vec4 uTune; // four random numbers per planet
-uniform int uOctaves;
-uniform int uPass; // 0 paints colour, 1 paints normals
-#define LOOPED_NOISE
-${NOISE}
-
+/** Craters, warping and storms; shared with the surfaces of real worlds. Needs uSeed and the noise functions. */
+export const SURFACE_TOOLS = /* glsl */ `
 struct Surface { vec3 color; float rough; float extra; };
 
 vec3 warp(vec3 p, float freq, float amount) { return p + amount * noise3(p * freq + uSeed); }
@@ -49,7 +42,19 @@ vec3 swirl(vec3 p, vec3 centre, float radius, float turns) {
 }
 `;
 
-const CLOUDS = /* glsl */ `
+const COMMON = /* glsl */ `
+varying vec2 vUv;
+uniform vec3 uSeed;
+uniform vec4 uTune; // four random numbers per planet
+uniform int uOctaves;
+uniform int uPass; // 0 paints colour, 1 paints normals
+#define LOOPED_NOISE
+${NOISE}
+
+${SURFACE_TOOLS}
+`;
+
+export const CLOUDS = /* glsl */ `
 float cloudCover(vec3 p, float amount) {
 	vec3 q = p;
 	for (int i = 0; i < 7 + uZero; i++) {

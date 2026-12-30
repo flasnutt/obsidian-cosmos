@@ -33,8 +33,8 @@ export function project(engine: CosmosEngine, body: Pick<BodyView, 'position' | 
 	out.depth = -point.z;
 	if (out.depth <= camera.near) return false;
 	const scale = height / 2 / Math.tan((camera.fov * Math.PI) / 360) / out.depth;
-	out.x = width / 2 + point.x * scale;
-	out.y = height / 2 - point.y * scale;
+	out.x = width / 2 + point.x * scale - engine.offset.x;
+	out.y = height / 2 - point.y * scale - engine.offset.y;
 	out.radius = body.radius * scale;
 	return true;
 }

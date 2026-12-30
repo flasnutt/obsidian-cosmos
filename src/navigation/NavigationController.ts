@@ -1,4 +1,5 @@
 import { containingScene, type CosmosEngine, type Viewpoint } from '../core/CosmosEngine';
+import { isPlace } from '../core/Places';
 import type { CosmosSettings } from '../settings/SettingsTypes';
 import type { CosmosModel } from '../types';
 
@@ -38,9 +39,14 @@ export class NavigationController {
 	}
 
 	home(): void {
-		if (!this.model) return;
-		this.remember();
-		void this.engine.goTo(this.model.root.id, 'enter');
+		const { scene } = this.engine;
+		if (scene && isPlace(scene)) this.goTo(scene.id, 'enter');
+		else this.universe();
+	}
+
+	/** Back to the vault's universe as a whole. */
+	universe(): void {
+		if (this.model) this.goTo(this.model.root.id, 'enter');
 	}
 
 	/** Leaves the current scale and looks at it from outside. */
@@ -69,7 +75,7 @@ export class NavigationController {
 		if (!this.settings.navigationHistory) return;
 		let target = from.pop();
 		// Skip places that no longer exist.
-		while (target && !this.model?.byId.has(target.focus ?? target.scene)) target = from.pop();
+		while (target && !this.engine.resolve(target.focus ?? target.scene)) target = from.pop();
 		const here = this.engine.viewpoint;
 		if (target && here) {
 			to.push(here);

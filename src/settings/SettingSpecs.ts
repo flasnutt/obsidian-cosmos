@@ -1,3 +1,4 @@
+import { GALAXIES, GALAXY_IDS } from '../data/galaxies';
 import { STAGE_NAMES } from '../types';
 import type { ActionSpec, SettingControl, SettingEffect, SettingKey, SettingSection, SettingSpec } from './SettingsTypes';
 
@@ -50,6 +51,7 @@ export const SETTING_SECTIONS: SettingSection[] = [
 		desc: 'Starting view, panels and labels',
 		items: [
 			spec('enabled', 'Enable Cosmos', 'When off, the view shows nothing and uses no processing power.', toggle),
+			spec('view', 'View', 'Your vault as a universe, the real Solar System, or a black hole. The toolbar in Cosmos switches too.', choose({ universe: 'My universe', solar: 'The real Solar System', blackhole: 'Black hole' })),
 			autoProgression,
 			spec(
 				'startingView',
@@ -89,9 +91,16 @@ export const SETTING_SECTIONS: SettingSection[] = [
 			spec('planetDistribution', 'Planet distribution', 'Space between planetary orbits.', choose({ compact: 'Compact', natural: 'Natural', wide: 'Wide' }), 'model'),
 			spec('moonDistribution', 'Moon distribution', 'How moons arrange themselves around a planet.', choose({ natural: 'Natural', flat: 'Flat disc', swarm: 'Swarm in all directions' }), 'model'),
 			spec(
+				'homeGalaxy',
+				'Home galaxy',
+				'The real galaxy your main galaxy is modeled on. Switching flies you out of one and into the other.',
+				choose({ ...Object.fromEntries(GALAXY_IDS.map((id) => [id, `${GALAXIES[id].name}${GALAXIES[id].catalog === GALAXIES[id].name ? '' : `, ${GALAXIES[id].catalog}`}`])), natural: 'Invented, unique to this vault' }),
+				'model',
+			),
+			spec(
 				'galaxyStyle',
-				'Galaxy style',
-				'The kind of galaxies that form.',
+				'Other galaxies',
+				'The kind of galaxies that form around the main one.',
 				choose({ mixed: 'Natural mix', spiral: 'Spiral', barred: 'Barred spiral', elliptical: 'Elliptical', irregular: 'Irregular' }),
 				'model',
 			),
@@ -117,6 +126,8 @@ export const SETTING_SECTIONS: SettingSection[] = [
 				choose({ realistic: 'Realistic', cinematic: 'Cinematic', performance: 'Performance', custom: 'Custom' }),
 			),
 			spec('planetTextureQuality', 'Planet texture quality', 'Surface detail of planets close to the camera.', quality),
+			spec('solarScale', 'Solar System scale', 'True scale keeps the real proportions of sizes and distances. Compressed moves the planets closer together and makes them larger.', choose({ true: 'True scale', compressed: 'Compressed' })),
+			spec('planetModels', 'Folder planets', 'Give the first folders the faces of real planets, or invent every planet.', choose({ real: 'Real planets first', imagined: 'Invented' }), 'model'),
 			spec('atmosphere', 'Atmospheres', 'Scatter sunlight in the air around planets that have an atmosphere.', toggle),
 			spec('rings', 'Planetary rings', 'Show rings around planets that have them.', toggle),
 			spec('orbitLines', 'Orbit lines', 'Draw thin lines along planetary orbits.', toggle),
@@ -200,6 +211,17 @@ export const SETTING_SECTIONS: SettingSection[] = [
 			spec('textureResolution', 'Texture resolution', 'Largest texture that may be created, in pixels.', choose({ '1024': '1024', '2048': '2048', '4096': '4096' })),
 			spec('frameLimit', 'Frame rate limit', 'Lower limits save energy.', choose({ '30': '30', '60': '60', '120': '120', '0': 'Display refresh rate' })),
 			spec('pauseWhenHidden', 'Pause rendering when hidden', 'Use no graphics power while Cosmos is in a background tab.', toggle),
+		],
+	},
+	{
+		id: 'connections',
+		name: 'Connections',
+		desc: 'Strings between linked notes and folders',
+		items: [
+			spec('connections', 'Show connections', 'Draw a string between notes that link to each other, and between the folders they are in.', toggle),
+			spec('connectionStrength', 'Brightness', 'How strongly the strings shine.', slider(0.2, 3, 0.1, '%')),
+			spec('connectionPin', 'Keep lit after selection', 'Strings of the selected object stay lit until you select something else.', toggle),
+			spec('connectionLimit', 'Maximum resting strings', 'The strongest connections are drawn while you point at nothing. Pointing at an object always shows all of its own.', number(0, 20000)),
 		],
 	},
 	{

@@ -7,7 +7,7 @@ import {
 	type CosmosNode,
 	type FileEntry,
 	type GalaxyNode,
-	type GalaxyType,
+	type GalaxyForm,
 	type MoonNode,
 	type Orbit,
 	type PlanetNode,
@@ -17,6 +17,8 @@ import {
 	type UniverseNode,
 	type Vec3,
 } from '../types';
+import { GALAXIES, GALAXY_IDS, type GalaxyId } from '../data/galaxies';
+import type { BodyId } from '../data/solarSystem';
 import type { CosmosSettings } from '../settings/SettingsTypes';
 import { ROOT } from '../utils/Helpers';
 import { Random, TAU, armAngle, clamp, hashString } from '../utils/MathUtils';
@@ -52,6 +54,24 @@ const BASE_RADIUS: Record<Archetype, number> = {
 	iceGiant: 1.55,
 	frozen: 0.72,
 };
+
+/** The real world each kind of planet is modelled on. */
+const MODELS: Record<Archetype, BodyId> = {
+	terran: 'earth',
+	jovian: 'jupiter',
+	desert: 'mars',
+	ringed: 'saturn',
+	cratered: 'mercury',
+	iceGiant: 'neptune',
+	venusian: 'venus',
+	frozen: 'pluto',
+	volcanic: 'io',
+	oceanic: 'uranus',
+};
+const MODEL_TILT: Partial<Record<Archetype, number>> = { terran: 0.409, jovian: 0.055, desert: 0.44, ringed: 0.466, cratered: 0.001, iceGiant: 0.494, venusian: 0.046, oceanic: 1.706 };
+
+/** Not used as examples for other galaxies: one is too rare, the other is home. */
+const UNUSUAL: readonly GalaxyId[] = ['cartwheel', 'milkyWay'];
 
 const SPECTRAL: readonly (readonly [string, number, number, number])[] = [
 	// class, minimum and maximum temperature, weight
@@ -119,7 +139,7 @@ class Generator {
 		} else {
 			root = this.multiverse(size);
 		}
-		const counts: Record<BodyKind, number> = { multiverse: 0, universe: 0, cluster: 0, galaxy: 0, system: 0, planet: 0, moon: 0 };
+		const counts: Record<BodyKind, number> = { blackhole: 0, multiverse: 0, universe: 0, cluster: 0, galaxy: 0, system: 0, planet: 0, moon: 0 };
 		this.finish(root, null, counts);
 		return { stage, reason, root, byId: this.byId, byPath: this.byPath, counts, omitted: this.omitted };
 	}
@@ -302,7 +322,13 @@ class Generator {
 		// The vault root always takes the first place, so folders start counting after it.
 		const archetype = this.archetype(Math.max(0, folder.order - 1), 'folder');
 		const growth = clamp(0.88 + 0.085 * Math.log2(1 + folder.files.length), 0.88, 1.5);
-		return this.planet(folder.id, folder.name, { type: 'folder', path: folder.path }, archetype, BASE_RADIUS[archetype] * growth, folder.files);
+		const planet = this.planet(folder.id, folder.name, { type: 'folder', path: folder.path }, archetype, BASE_RADIUS[archetype] * growth, folder.files);
+		if (this.settings.planetModels === 'real' && this.salt === 0 && folder.order <= ARCHETYPES.length) {
+			planet.traits.model = MODELS[archetype];
+			// Its own axis, as in reality: nearly upright Jupiter, tilted Saturn, Uranus on its side
+			planet.traits.tilt = MODEL_TILT[archetype] ?? planet.traits.tilt;
+		}
+		return planet;
 	}
 
 	private notePlanet(file: FileEntry): PlanetNode {
@@ -398,36 +424,51 @@ class Generator {
 
 	// --- Larger scales --------------------------------------------------------------
 
-	private galaxy(group: Group, main = false): GalaxyNode {
+	private galaxy(group: Group, main = false, home = false): GalaxyNode {
 		const id = main ? 'galaxy-main' : `ga-${group.owner.id}`;
 		const rng = this.rng(id, 'galaxy');
-		const type = this.galaxyType(rng, main);
-		const arms = type === 'barred' ? 2 : rng.weighted([[2, 5], [3, 2], [4, 3]] as const);
-		const pitch = rng.range(0.22, 0.38);
+		const { model, form } = this.galaxyForm(rng, main || home);
 		const systems = this.systemsOf(group);
-		placeSystems(systems, type, arms, pitch, (system) => this.rng(system.id, 'place'));
+		placeSystems(systems, form, (system) => this.rng(system.id, 'place'));
 		return {
 			...this.base(id, group.owner.name, { type: 'collection', path: group.owner.path }, systems),
 			kind: 'galaxy',
 			traits: {
-				type,
-				arms,
-				pitch,
-				bulge: type === 'elliptical' ? 1 : type === 'lenticular' ? 0.75 : rng.range(0.3, 0.6),
-				dust: type === 'elliptical' ? 0.05 : type === 'lenticular' ? 0.35 : rng.range(0.6, 1),
-				warmth: type === 'elliptical' || type === 'lenticular' ? rng.range(0.75, 1) : rng.range(0.15, 0.55),
-				radius: clamp(0.55 + 0.17 * Math.sqrt(systems.length), 0.7, 2.6) * (type === 'irregular' ? 0.75 : 1),
+				...form,
+				model,
+				radius: clamp(0.55 + 0.17 * Math.sqrt(systems.length), 0.7, 2.6) * (model ? clamp((GALAXIES[model].diameter / 100_000) ** 0.35, 0.7, 1.25) : 1),
 				position: [0, 0, 0],
 				axis: main ? [0, 1, 0] : rng.direction(),
 			},
 		};
 	}
 
-	private galaxyType(rng: Random, main: boolean): GalaxyType {
-		const style = this.settings.galaxyStyle;
-		if (style !== 'mixed') return style;
-		if (main) return rng.next() < 0.65 ? 'spiral' : 'barred';
-		return rng.weighted([['spiral', 44], ['barred', 20], ['elliptical', 16], ['lenticular', 8], ['irregular', 12]] as const);
+	/** The chosen real galaxy for the vault's main one; all others vary a random real example. */
+	private galaxyForm(rng: Random, chosen: boolean): { model: GalaxyId | undefined; form: GalaxyForm } {
+		const { galaxyStyle, homeGalaxy } = this.settings;
+		if (chosen && homeGalaxy !== 'natural') return { model: homeGalaxy, form: { ...GALAXIES[homeGalaxy].form } };
+		const type = galaxyStyle === 'mixed' ? rng.weighted([['spiral', 44], ['barred', 22], ['elliptical', 15], ['lenticular', 8], ['irregular', 11]] as const) : galaxyStyle;
+		const examples = GALAXY_IDS.filter((id) => GALAXIES[id].form.type === type && !UNUSUAL.includes(id));
+		const base = GALAXIES[rng.pick(examples)].form;
+		const vary = (value: number, amount: number): number => value * rng.range(1 - amount, 1 + amount);
+		return {
+			model: undefined,
+			form: {
+				...base,
+				arms: type === 'spiral' ? rng.weighted([[2, 5], [3, 2], [4, 3], [5, 1]] as const) : base.arms,
+				pitch: vary(base.pitch, 0.35),
+				bulge: vary(base.bulge, 0.4),
+				dust: vary(base.dust, 0.35),
+				warmth: clamp(base.warmth + rng.range(-0.2, 0.25), 0, 1),
+				bar: vary(base.bar, 0.3),
+				contrast: clamp(vary(base.contrast, 0.35), 0, 1),
+				patchiness: clamp(base.patchiness + rng.range(-0.3, 0.3), 0.1, 1),
+				starBirth: clamp(vary(base.starBirth, 0.5), 0, 1),
+				lopsided: rng.next() < 0.3 ? rng.range(0.1, 0.6) : base.lopsided,
+				companion: 0,
+				jet: base.jet * (rng.next() < 0.3 ? 1 : 0),
+			},
+		};
 	}
 
 	private universe(group: Group, clustered: boolean, limit: number): UniverseNode {
@@ -452,7 +493,10 @@ class Generator {
 					galaxy.traits.position = add(galaxy.traits.position, cluster.traits.position);
 			children = clusters;
 		} else {
-			const galaxies = this.split(group, limit, 3).map((part) => this.galaxy(part));
+			const parts = this.split(group, limit, 3);
+			const largest = Math.max(...parts.map((part) => part.size));
+			const home = parts.findIndex((part) => part.size === largest);
+			const galaxies = parts.map((part, i) => this.galaxy(part, false, i === home));
 			radius = spread(galaxies, 3.4, (galaxy) => this.rng(galaxy.id, 'place'), (galaxy) => galaxy.traits.radius);
 			children = galaxies;
 		}
@@ -522,7 +566,7 @@ const distance = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[
  * Positions depend on a system's own random numbers and on the systems found before it.
  * Adding one therefore never moves the others.
  */
-function placeSystems(systems: SystemNode[], type: GalaxyType, arms: number, pitch: number, rngOf: (s: SystemNode) => Random): void {
+function placeSystems(systems: SystemNode[], form: GalaxyForm, rngOf: (s: SystemNode) => Random): void {
 	const placed: Vec3[] = [];
 	systems.forEach((system, i) => {
 		const rng = rngOf(system);
@@ -530,7 +574,7 @@ function placeSystems(systems: SystemNode[], type: GalaxyType, arms: number, pit
 		let best: Vec3 = [0, 0, 0];
 		let bestGap = -1;
 		for (let attempt = 0; attempt < 14 && bestGap < gap; attempt++) {
-			const candidate = systemPosition(rng, type, arms, pitch);
+			const candidate = systemPosition(rng, form);
 			const nearest = placed.reduce((min, other) => Math.min(min, distance(candidate, other)), Infinity);
 			if (nearest > bestGap) {
 				best = candidate;
@@ -542,17 +586,20 @@ function placeSystems(systems: SystemNode[], type: GalaxyType, arms: number, pit
 	});
 }
 
-function systemPosition(rng: Random, type: GalaxyType, arms: number, pitch: number): Vec3 {
+function systemPosition(rng: Random, { type, arms, pitch, bar, ring, ringWidth }: GalaxyForm): Vec3 {
 	if (type === 'elliptical') {
 		const [x, y, z] = rng.direction();
 		const r = 0.12 + 0.6 * Math.pow(rng.next(), 0.8);
 		return [x * r, y * r * 0.6, z * r];
 	}
 	if (type === 'irregular') return [clamp(rng.gaussian() * 0.32, -0.8, 0.8), rng.gaussian() * 0.06, clamp(rng.gaussian() * 0.26, -0.8, 0.8)];
-	const r = 0.2 + 0.62 * Math.sqrt(rng.next());
-	const onArm = type !== 'lenticular' && rng.next() < 0.85;
+	// Ring galaxies keep most of their young systems in the ring.
+	const inRing = ring > 0 && rng.next() < 0.6;
+	const inner = Math.max(0.2, bar * 1.05);
+	const r = inRing ? ring + rng.gaussian() * ringWidth * 0.5 : inner + (0.82 - inner) * Math.sqrt(rng.next());
+	const onArm = type !== 'lenticular' && !inRing && rng.next() < 0.85;
 	const angle = onArm ? armAngle(r, pitch) + (Math.floor(rng.next() * arms) * TAU) / arms + rng.gaussian() * 0.13 : rng.next() * TAU;
-	return [Math.cos(angle) * r, rng.gaussian() * 0.012, Math.sin(angle) * r];
+	return [Math.cos(angle) * r, rng.gaussian() * 0.008, Math.sin(angle) * r];
 }
 
 /** Fills space outwards from the centre without overlaps. Returns the radius that was needed. */

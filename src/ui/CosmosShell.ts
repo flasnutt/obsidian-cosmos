@@ -1,4 +1,7 @@
 import { CosmosEngine, type Viewpoint } from '../core/CosmosEngine';
+import type { LinkGraph } from '../core/LinkGraph';
+import { BLACK_HOLE, SOL, placeNode, realBody, type PlaceId } from '../core/Places';
+import { daysSinceJ2000, type BodyId } from '../data/solarSystem';
 import type { VaultIndex } from '../core/VaultScanner';
 import { NavigationController } from '../navigation/NavigationController';
 import { ObjectInteraction } from '../navigation/ObjectInteraction';
@@ -8,7 +11,9 @@ import { STAGE_NAMES, isSceneNode, type BodyKind, type CosmosModel, type CosmosN
 import { isInside, plural } from '../utils/Helpers';
 import { InformationPanel, type FolderDetails } from './InformationPanel';
 import { LabelLayer } from './LabelLayer';
+import { ReportPanel } from './ReportPanel';
 import { SearchPanel } from './SearchPanel';
+import { SolarDock } from './SolarDock';
 import { Toolbar } from './Toolbar';
 
 export interface ShellHost {
@@ -17,6 +22,8 @@ export interface ShellHost {
 	openFile: (path: string) => void;
 	revealFolder: (path: string) => void;
 	openSettings: () => void;
+	/** Stores which view the user chose. */
+	setView: (view: CosmosSettings['view']) => void;
 	log: (...details: unknown[]) => void;
 }
 
@@ -30,6 +37,9 @@ export class CosmosShell {
 	private readonly toolbar: Toolbar;
 	private readonly searchPanel: SearchPanel;
 	private readonly search = new SearchController();
+	private readonly dock: SolarDock;
+	private readonly report: ReportPanel;
+	private links: LinkGraph | null = null;
 	private readonly tooltip: HTMLElement;
 	private readonly stats: HTMLElement;
 	private readonly message: HTMLElement;
@@ -68,6 +78,10 @@ export class CosmosShell {
 				this.refreshToolbar();
 			},
 			settings: host.openSettings,
+			solar: () => this.switchView(this.place === 'solar' ? 'universe' : 'solar'),
+			blackHole: () => this.switchView(this.place === 'blackhole' ? 'universe' : 'blackhole'),
+			universe: () => this.switchView('universe'),
+			now: () => this.engine.resetTime(),
 			go: (node) => this.navigation.goTo(node.id, 'enter'),
 		});
 		this.info = new InformationPanel(root, settings, {
@@ -76,6 +90,8 @@ export class CosmosShell {
 			enter: (node) => this.navigation.goTo(node.id, 'enter'),
 			go: (node) => this.visit(node),
 			close: () => this.info.hide(),
+			report: (id) => this.openReport(id),
+			links: (path) => this.linksOf(path),
 			file: (path) => host.index()?.files.get(path),
 			folder: (path) => folderDetails(host.index(), path),
 		});
@@ -85,6 +101,15 @@ export class CosmosShell {
 			(node) => this.visit(node),
 			() => root.focus({ preventScroll: true }),
 		);
+		this.dock = new SolarDock(root, (id) => this.goToBody(id));
+		this.report = new ReportPanel(root, {
+			go: (id) => this.openReport(id),
+			close: () => {
+				this.closeReport();
+				root.focus({ preventScroll: true });
+			},
+			days: () => this.engine.solarSystem?.days ?? daysSinceJ2000(Date.now()),
+		});
 		this.tooltip = root.createDiv({ cls: 'cosmos-tooltip' });
 		this.stats = root.createDiv({ cls: 'cosmos-stats' });
 		this.message = root.createDiv({ cls: 'cosmos-message' });
@@ -104,11 +129,11 @@ export class CosmosShell {
 		this.refreshMessage();
 	}
 
-	setModel(model: CosmosModel, start?: Viewpoint | null): void {
+	setModel(model: CosmosModel, start?: Viewpoint | null, place?: PlaceId | null): void {
 		this.model = model;
 		this.navigation.model = model;
 		this.search.setModel(model);
-		this.engine.setModel(model, start);
+		this.engine.setModel(model, start, place);
 		const { node } = this.info;
 		if (node) {
 			const current = model.byId.get(node.id);
@@ -119,7 +144,62 @@ export class CosmosShell {
 		this.refreshMessage();
 	}
 
+	setLinks(links: LinkGraph): void {
+		this.links = links;
+		this.engine.setLinks(links);
+	}
+
+	private linksOf(path: string): { node: CosmosNode; count: number }[] {
+		return (this.links?.of(path) ?? []).flatMap(({ path: other, count }) => {
+			const node = this.model?.byId.get(this.model.byPath.get(other) ?? '');
+			return node ? [{ node, count }] : [];
+		});
+	}
+
+	// --- Real places -----------------------------------------------------------------------
+
+	private get place(): CosmosSettings['view'] {
+		const id = this.engine.scene?.id;
+		return id === SOL ? 'solar' : id === BLACK_HOLE ? 'blackhole' : 'universe';
+	}
+
+	switchView(view: CosmosSettings['view']): void {
+		this.host.setView(view);
+		if (view === this.place) return;
+		this.info.hide();
+		this.closeReport();
+		if (view === 'universe') this.navigation.universe();
+		else this.navigation.goTo(view === 'solar' ? SOL : BLACK_HOLE, 'enter');
+	}
+
+	private goToBody(id: BodyId): void {
+		const target = id === 'sun' ? SOL : `${SOL}:${id}`;
+		if (this.report.current) this.openReport(id);
+		else {
+			const node = placeNode(target);
+			if (node) this.info.show(node);
+			this.navigation.goTo(target);
+		}
+	}
+
+	/** Shows a report with the body itself beside it. */
+	private openReport(id: BodyId): void {
+		this.info.hide();
+		this.report.show(id);
+		this.engine.shift = 1;
+		this.root.addClass('has-report');
+		this.host.setView('solar');
+		this.navigation.goTo(id === 'sun' ? SOL : `${SOL}:${id}`);
+	}
+
+	private closeReport(): void {
+		this.report.hide();
+		this.engine.shift = 0;
+		this.root.removeClass('has-report');
+	}
+
 	settingsChanged(changed: ReadonlySet<SettingKey>): void {
+		if (changed.has('view')) this.switchView(this.host.settings.view);
 		this.engine.settingsChanged(changed);
 		const { settings } = this.host;
 		if (!settings.showInfoPanel || !settings.infoOnSelect) this.info.hide();
@@ -149,12 +229,14 @@ export class CosmosShell {
 		const trail: CosmosNode[] = [];
 		for (let at: CosmosNode | null = engine.scene; at; at = at.parent) if (isSceneNode(at)) trail.unshift(at);
 		this.toolbar.update({
+			place: this.place,
+			date: this.dateText(),
 			canGoBack: this.navigation.canGoBack,
 			canGoForward: this.navigation.canGoForward,
 			canGoUp: this.navigation.canGoUp,
 			paused: engine.paused,
-			stage: settings.showStage && model ? STAGE_NAMES[model.stage] : null,
-			counts: settings.showCounts && model ? countText(model) : null,
+			stage: settings.showStage && model && this.place === 'universe' ? STAGE_NAMES[model.stage] : null,
+			counts: settings.showCounts && model && this.place === 'universe' ? countText(model) : null,
 			trail,
 		});
 	}
@@ -181,13 +263,20 @@ export class CosmosShell {
 
 	private visit(node: CosmosNode): void {
 		this.info.show(node);
+		if (realBody(node)) this.host.setView('solar');
 		this.navigation.goTo(node.id, node.id === this.model?.root.id ? 'enter' : 'look');
 	}
 
 	private escape(): void {
 		if (this.searchPanel.open) this.searchPanel.hide();
+		else if (this.report.current) this.closeReport();
 		else if (this.info.node) this.info.hide();
 		else this.engine.focus(null);
+	}
+
+	private linkText(path: string): string {
+		const count = this.linksOf(path).length;
+		return count > 0 ? ` · ${plural(count, 'linked note')}` : '';
 	}
 
 	private hover(node: CosmosNode | null, x: number, y: number): void {
@@ -195,22 +284,30 @@ export class CosmosShell {
 		canvas.toggleClass('is-pointing', node !== null);
 		const show = node !== null && this.host.settings.infoOnHover;
 		this.tooltip.toggleClass('is-visible', show);
-		if (!show) {
-			this.hovered = null;
-			return;
-		}
-		if (node !== this.hovered) {
-			this.hovered = node;
+		const changed = node !== this.hovered;
+		this.hovered = node;
+		if (!show) return;
+		if (changed) {
 			this.tooltip.empty();
 			this.tooltip.createDiv({ cls: 'cosmos-tooltip-title', text: displayName(node) });
-			this.tooltip.createDiv({ cls: 'cosmos-tooltip-detail', text: node.source.type === 'file' ? 'Click to open' : `${KIND_NAMES[node.kind]} · ${plural(node.noteCount, 'note')}` });
+			this.tooltip.createDiv({ cls: 'cosmos-tooltip-detail', text: node.source.type === 'file' ? `Click to open${this.linkText(node.source.path)}` : node.source.type === 'real' ? 'Click for details' : `${KIND_NAMES[node.kind]} · ${plural(node.noteCount, 'note')}` });
 		}
 		const flip = x > canvas.clientWidth - 240;
 		this.tooltip.style.transform = `translate(${flip ? x - 14 : x + 14}px, ${y + 16}px)${flip ? ' translateX(-100%)' : ''}`;
 	}
 
+	private dateText(): string | null {
+		const { solarSystem } = this.engine;
+		return solarSystem && new Date(solarSystem.date).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+	}
+
 	private frame(dt: number): void {
 		this.navigation.update(dt);
+		this.toolbar.setDate(this.dateText());
+		const focus = this.engine.solarSystem && this.engine.focusId ? placeNode(this.engine.focusId) : undefined;
+		this.dock.update(this.engine.solarSystem !== null, focus ? realBody(focus) : null);
+		// Pointing wins; otherwise the selected object keeps its strings lit.
+		this.engine.highlight(this.hovered?.id ?? (this.host.settings.connectionPin ? this.engine.focusId : null));
 		this.labels.update(dt);
 		if (!this.host.settings.showStats) return;
 		this.statsAge += dt;

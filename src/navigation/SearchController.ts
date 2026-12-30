@@ -1,3 +1,4 @@
+import { placeNodes } from '../core/Places';
 import type { BodyKind, CosmosModel, CosmosNode } from '../types';
 
 export interface SearchResult {
@@ -15,6 +16,7 @@ interface Entry {
 
 /** What each kind of object is called in the interface. */
 export const KIND_NAMES: Record<BodyKind, string> = {
+	blackhole: 'Black hole',
 	multiverse: 'Multiverse',
 	universe: 'Universe',
 	cluster: 'Galaxy cluster',
@@ -33,7 +35,7 @@ export class SearchController {
 	private entries: Entry[] = [];
 
 	setModel(model: CosmosModel): void {
-		this.entries = [...model.byId.values()].map((node) => ({
+		this.entries = [...model.byId.values(), ...placeNodes()].map((node) => ({
 			node,
 			name: fold(displayName(node)),
 			path: fold(node.source.path),
@@ -66,7 +68,7 @@ export class SearchController {
 		return found.slice(0, limit).map(({ entry: { node } }) => ({
 			node,
 			title: displayName(node),
-			detail: [KIND_NAMES[node.kind], node.source.path === '/' ? '' : node.source.path].filter(Boolean).join(' · '),
+			detail: node.source.type === 'real' ? 'Real Solar System' : [KIND_NAMES[node.kind], node.source.path === '/' ? '' : node.source.path].filter(Boolean).join(' · '),
 		}));
 	}
 }

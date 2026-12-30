@@ -131,8 +131,8 @@ describe('limits and styles', () => {
 		expect(model.counts.system).toBe(24);
 	});
 
-	it('uses the chosen galaxy style', () => {
-		const model = generate(indexOf(inventVault(8, 12, 1)), { galaxyStyle: 'elliptical' });
+	it('uses the chosen style for all galaxies but the chosen home', () => {
+		const model = generate(indexOf(inventVault(8, 12, 1)), { galaxyStyle: 'elliptical', homeGalaxy: 'natural' });
 		expect(ofKind(model, 'galaxy').every((g: GalaxyNode) => g.traits.type === 'elliptical')).toBe(true);
 	});
 

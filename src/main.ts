@@ -1,5 +1,6 @@
 import { Notice, Plugin, TFile, TFolder, type WorkspaceLeaf } from 'obsidian';
 import type { Viewpoint } from './core/CosmosEngine';
+import { LinkGraph } from './core/LinkGraph';
 import { ObjectRegistry } from './core/ObjectRegistry';
 import { generateUniverse } from './core/UniverseGenerator';
 import { scanVault, type ScanRules, type VaultIndex } from './core/VaultScanner';
@@ -53,15 +54,25 @@ export default class CosmosPlugin extends Plugin {
 				return true;
 			},
 		});
+		for (const [id, name, view] of [
+			['show-universe', 'Show my universe', 'universe'],
+			['show-solar-system', 'Show the real Solar System', 'solar'],
+			['show-black-hole', 'Show the black hole', 'blackhole'],
+		] as const) {
+			this.addCommand({ id, name, callback: () => void this.settings.set('view', view).then(() => this.openView()) });
+		}
 		this.addCommand({ id: 'rebuild-index', name: 'Rebuild universe index', callback: () => void this.rescan() });
 		this.addSettingTab(new CosmosSettingTab(this.app, this));
 		this.register(this.settings.onChange((changed, effects) => this.settingsChanged(changed, effects)));
+		// Obsidian reports when its link index is up to date.
+		this.registerEvent(this.app.metadataCache.on('resolved', () => this.linksChangedSoon()));
 		this.app.workspace.onLayoutReady(() => this.watch());
 	}
 
 	override onunload(): void {
 		this.unloaded = true;
 		this.watcher?.stop();
+		window.clearTimeout(this.linkTimer);
 		if (this.registryTimer !== 0) {
 			window.clearTimeout(this.registryTimer);
 			void this.writeRegistry();
@@ -202,6 +213,23 @@ export default class CosmosPlugin extends Plugin {
 		this.viewpoint = null;
 		await this.rescan();
 		await Promise.all([this.store(), this.writeRegistry()]);
+	}
+
+	/** Which notes link to each other, from Obsidian's own index. */
+	links(): LinkGraph {
+		return new LinkGraph(this.app.metadataCache.resolvedLinks);
+	}
+
+	private linkTimer = 0;
+	private linksChangedSoon(): void {
+		if (this.linkTimer !== 0 || !this.settings.current.autoSync) return;
+		this.linkTimer = window.setTimeout(() => {
+			this.linkTimer = 0;
+			const { views } = this;
+			if (views.length === 0) return;
+			const links = this.links();
+			for (const view of views) view.shell?.setLinks(links);
+		}, Math.max(800, this.settings.current.syncInterval));
 	}
 
 	private settingsChanged(changed: ReadonlySet<SettingKey>, effects: ReadonlySet<SettingEffect>): void {

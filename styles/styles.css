@@ -186,3 +186,96 @@
 @media (prefers-reduced-motion: reduce) {
 	.cosmos-tooltip { transition: none; }
 }
+
+/* View switches */
+.cosmos-root .clickable-icon.is-active { background: rgb(255 255 255 / 14%); color: #fff; }
+.cosmos-root .cosmos-trail-step.is-return { color: var(--cosmos-text); }
+.cosmos-root .cosmos-date {
+	height: auto;
+	margin-inline-end: 6px;
+	padding: 3px 8px;
+	color: var(--cosmos-faint);
+	background: none;
+	box-shadow: none;
+	font-size: inherit;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.cosmos-root .cosmos-date:hover { color: #fff; background: var(--cosmos-hover); }
+.cosmos-info-list-title { padding: 0 8px 4px; color: var(--cosmos-faint); }
+
+/* Solar System navigation */
+.cosmos-dock {
+	position: absolute;
+	inset: auto 0 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	padding: 34px 12px 12px;
+	background: linear-gradient(transparent, rgb(0 0 0 / 60%));
+	pointer-events: none;
+}
+.cosmos-dock-row { display: flex; flex-wrap: wrap; justify-content: center; max-width: 100%; pointer-events: auto; }
+.cosmos-dock-row:empty { display: none; }
+.cosmos-root .cosmos-dock-item {
+	height: auto;
+	padding: 5px 9px;
+	color: var(--cosmos-faint);
+	background: none;
+	box-shadow: none;
+	font-size: var(--font-ui-small);
+}
+.cosmos-root .is-moons .cosmos-dock-item { padding-block: 3px; font-size: var(--font-ui-smaller); }
+.cosmos-root .cosmos-dock-item:hover { color: #fff; background: var(--cosmos-hover); }
+.cosmos-root .cosmos-dock-item.is-current { color: #fff; }
+
+/* Reports */
+.cosmos-report {
+	inset: 56px 14px 14px auto;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	width: min(430px, 44%);
+	outline: none;
+	background: rgb(9 11 15 / 88%);
+}
+.cosmos-report-bar { display: flex; align-items: center; gap: 2px; padding: 8px; border-bottom: 1px solid var(--cosmos-line); }
+.cosmos-report-tabs { display: flex; flex: 1; gap: 1px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.cosmos-root .cosmos-report-tab { flex: none; height: auto; padding: 4px 7px; color: var(--cosmos-faint); background: none; box-shadow: none; font-size: var(--font-ui-smaller); }
+.cosmos-root .cosmos-report-tab:hover { color: #fff; background: var(--cosmos-hover); }
+.cosmos-report-page { flex: 1; min-height: 0; padding: 20px 22px 26px; overflow-y: auto; line-height: 1.55; user-select: text; }
+.cosmos-report-kind { color: var(--cosmos-faint); }
+.cosmos-report h2 { margin: 2px 0 6px; color: #fff; font-size: 32px; font-weight: 300; line-height: 1.1; letter-spacing: -0.01em; }
+.cosmos-report-tagline { margin: 0; color: var(--cosmos-text); font-size: var(--font-ui-medium); text-wrap: pretty; }
+.cosmos-report section { margin-top: 26px; scroll-margin-top: 14px; }
+.cosmos-report h3 { margin: 0 0 10px; color: #fff; font-size: var(--font-ui-larger); font-weight: var(--font-medium); }
+.cosmos-report h4 { margin: 14px 0 2px; color: var(--cosmos-faint); font-size: var(--font-ui-small); font-weight: var(--font-normal); }
+.cosmos-report section p { margin: 0; text-wrap: pretty; }
+.cosmos-report .cosmos-facts { margin-top: 0; gap: 6px 18px; font-variant-numeric: tabular-nums; }
+.cosmos-report-scale { display: flex; align-items: flex-end; gap: 26px; min-height: 120px; margin-bottom: 14px; color: var(--cosmos-faint); font-size: var(--font-ui-smaller); }
+.cosmos-report-disc { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.cosmos-report-ball { border: 1px solid rgb(255 255 255 / 38%); border-radius: 50%; }
+.cosmos-report-ball.is-self { background: rgb(255 255 255 / 86%); border-color: transparent; }
+.cosmos-report-distance { position: relative; height: 34px; margin: 0 28px 14px 8px; border-top: 1px solid var(--cosmos-line); }
+.cosmos-report-sun { position: absolute; top: -5px; left: -4px; width: 9px; height: 9px; background: #ffd9a0; border-radius: 50%; }
+.cosmos-report-tick { position: absolute; top: -3px; width: 1px; height: 6px; background: rgb(255 255 255 / 40%); }
+.cosmos-report-tick.is-self { top: -7px; width: 2px; height: 14px; background: #fff; }
+.cosmos-report-tick span { position: absolute; top: 16px; left: 50%; color: var(--cosmos-text); font-size: var(--font-ui-smaller); transform: translateX(-50%); }
+.cosmos-report-history { margin: 0; padding: 0; list-style: none; }
+.cosmos-report-history li { display: grid; grid-template-columns: 92px 1fr; gap: 12px; padding: 7px 0; border-top: 1px solid var(--cosmos-line); }
+.cosmos-report-history li:first-child { padding-top: 0; border-top: 0; }
+.cosmos-report-when { color: #fff; font-variant-numeric: tabular-nums; }
+.cosmos-report ul { margin: 0; padding-inline-start: 18px; }
+.cosmos-report ul li { margin: 0 0 7px; padding-inline-start: 2px; }
+.cosmos-report-family { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 26px; }
+.cosmos-root .cosmos-report-family button { height: auto; padding: 5px 10px; color: var(--cosmos-text); background: var(--cosmos-hover); box-shadow: none; }
+.cosmos-root .cosmos-report-family button:hover { background: rgb(255 255 255 / 16%); }
+.cosmos-report-about { margin: 24px 0 0; color: var(--cosmos-faint); font-size: var(--font-ui-smaller); }
+
+@container (max-width: 760px) {
+	.cosmos-report { inset: 38% 8px 8px; width: auto; }
+	.cosmos-date { display: none; }
+}
+.has-report .cosmos-dock { right: min(444px, 45%); }
+.has-report .cosmos-stats { display: none; }

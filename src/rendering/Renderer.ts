@@ -6,6 +6,7 @@ import {
 	NoToneMapping,
 	RGBAFormat,
 	Vector2,
+	Vector3,
 	WebGLRenderTarget,
 	WebGLRenderer,
 	type IUniform,
@@ -41,6 +42,14 @@ export interface Frame {
 	pixelHeight: number;
 	settings: Readonly<CosmosSettings>;
 	marchSteps: number;
+	/**
+	 * Point everything is drawn relative to. Zero in most scenes; at the true scale of the Solar
+	 * System it follows the camera's target, because the GPU cannot resolve a moon billions of
+	 * kilometres from zero.
+	 */
+	origin: Vector3;
+	/** Point the camera turns around. */
+	focus: Vector3;
 	/** Id of the object the camera follows, which gets the finest textures. */
 	focusId: string | null;
 }
@@ -53,14 +62,22 @@ export interface Layers {
 	back: Scene;
 	volume: Scene;
 	main: Scene;
+	/** Draw volumes at full resolution, for fine structure in thin discs. */
+	sharp?: boolean;
+	/** Drawn last, over everything. */
+	front?: Scene;
+	/** Draw the front layer in several depth ranges, for scenes that span from metres to light hours. */
+	deep?: boolean;
 }
 
+const DEPTH_RANGES = 4;
 const PIXEL_SCALE = { low: 0.6, medium: 0.8, high: 1, ultra: 1 };
 const MARCH_STEPS = { low: 22, medium: 40, high: 64 };
 /** Resolution of the volume layer relative to the picture. */
 const VOLUME_SCALE = { low: 0.4, medium: 0.6, high: 0.75 };
 
 interface Targets {
+	scale: number;
 	back: WebGLRenderTarget;
 	volume: WebGLRenderTarget;
 	main: WebGLRenderTarget;
@@ -165,9 +182,17 @@ void main() {
 	}
 
 	private draw(slot: 0 | 1, layers: Layers, camera: PerspectiveCamera): WebGLRenderTarget {
+		const scale = layers.sharp ? 1 : this.volumeScale;
+		const known = this.slots[slot];
+		if (known && known.scale !== scale) {
+			known.volume.dispose();
+			known.volume = this.target(scale, 0, false);
+			known.scale = scale;
+		}
 		const targets = (this.slots[slot] ??= {
+			scale,
 			back: this.target(1, 0, false),
-			volume: this.target(this.volumeScale, 0, false),
+			volume: this.target(scale, 0, false),
 			main: this.target(1, 4, true),
 		});
 		const { gl } = this;
@@ -180,10 +205,28 @@ void main() {
 		gl.setRenderTarget(targets.main);
 		gl.clear();
 		set(this.combine, { uBack: targets.back.texture, uVolume: targets.volume.texture });
-		(this.combine.uniforms.uTexel as IUniform<Vector2>).value.set(1 / targets.volume.width, 1 / targets.volume.height);
+		(this.combine.uniforms.uTexel as IUniform<Vector2>).value.set(1 / targets.volume.width, 1 / targets.volume.height).multiplyScalar(layers.sharp ? 0.5 : 1);
 		this.pass.render(gl, this.combine, targets.main);
-		gl.render(layers.main, camera);
+		if (layers.deep) this.drawDeep(layers.main, camera);
+		else gl.render(layers.main, camera);
+		if (layers.front) gl.render(layers.front, camera);
 		return targets.main;
+	}
+
+	/** One depth buffer cannot tell apart what is near and what is a million times further, so each range gets a fresh one. */
+	private drawDeep(scene: Scene, camera: PerspectiveCamera): void {
+		const { near, far } = camera;
+		const step = (far / near) ** (1 / DEPTH_RANGES);
+		for (let i = DEPTH_RANGES - 1; i >= 0; i--) {
+			camera.near = near * step ** i;
+			camera.far = near * step ** (i + 1) * 1.0005;
+			camera.updateProjectionMatrix();
+			this.gl.clearDepth();
+			this.gl.render(scene, camera);
+		}
+		camera.near = near;
+		camera.far = far;
+		camera.updateProjectionMatrix();
 	}
 
 	private target(scale: number, samples: number, depthBuffer: boolean): WebGLRenderTarget {

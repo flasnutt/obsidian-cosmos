@@ -14,7 +14,7 @@ const copyStyles = (target) => ({
 	},
 });
 
-const shared = { bundle: true, target: 'es2022', logLevel: 'info', treeShaking: true };
+const shared = { loader: { '.webp': 'base64' }, bundle: true, target: 'es2022', logLevel: 'info', treeShaking: true };
 
 const plugin = {
 	...shared,

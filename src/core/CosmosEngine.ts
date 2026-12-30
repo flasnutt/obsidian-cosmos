@@ -1,14 +1,22 @@
 import { PerspectiveCamera, Vector3 } from 'three';
+import { sceneEdges, type LinkGraph } from './LinkGraph';
+import { SOL, isPlace, placeNode, type PlaceId } from './Places';
 import { CameraController, type Anchor, type Pose } from '../rendering/CameraController';
+import { GALAXIES } from '../data/galaxies';
+import { ConnectionField } from '../rendering/ConnectionRenderer';
+import { starTint } from '../rendering/StarRenderer';
 import { Renderer, type Clocks, type Frame } from '../rendering/Renderer';
+import { MAX_COMPANIONS } from '../rendering/shaders/blackHole';
 import type { BodyView, CosmosScene } from '../rendering/scenes/CosmosScene';
+import { BlackHoleScene } from '../rendering/scenes/BlackHoleScene';
 import { GalaxyScene } from '../rendering/scenes/GalaxyScene';
 import { MultiverseScene } from '../rendering/scenes/MultiverseScene';
+import { SolarSystemScene } from '../rendering/scenes/SolarSystemScene';
 import { SystemScene } from '../rendering/scenes/SystemScene';
 import { UniverseScene } from '../rendering/scenes/UniverseScene';
 import type { CosmosSettings, SettingKey } from '../settings/SettingsTypes';
-import { isSceneNode, type CosmosModel, type CosmosNode, type SceneNode } from '../types';
-import { clamp } from '../utils/MathUtils';
+import { isSceneNode, type CosmosModel, type CosmosNode, type SceneNode, type SystemNode } from '../types';
+import { clamp, damping } from '../utils/MathUtils';
 import { PerformanceMonitor } from '../utils/PerformanceMonitor';
 
 export interface EngineEvents {
@@ -41,18 +49,27 @@ export interface EngineStats {
 /** A scene together with the camera looking at it. */
 interface Station {
 	scene: CosmosScene;
+	/** Where the camera is in the scene; used for picking and labels. */
 	camera: PerspectiveCamera;
+	/** The same camera relative to the origin things are drawn from. */
+	eye: PerspectiveCamera;
+	origin: Vector3;
 	controls: CameraController;
 	focus: string | null;
+	strings: ConnectionField;
+	/** The strings no longer match the model and are tied again before the next frame. */
+	stringsStale: boolean;
 }
 
+const FIELD_OF_VIEW = 46;
+const NOTHING: ReadonlySet<string> = new Set();
 const HOME_ANGLES: Record<CosmosSettings['cameraPosition'], { yaw: number; pitch: number }> = {
 	cinematic: { yaw: 0.7, pitch: 0.3 },
 	above: { yaw: 0.4, pitch: 1.25 },
 	edge: { yaw: 0.9, pitch: 0.05 },
 };
 /** Settings that change how a scene is built, not just how it is drawn. */
-const REBUILD_KEYS: SettingKey[] = ['textureResolution', 'planetTextureQuality'];
+const REBUILD_KEYS: SettingKey[] = ['textureResolution', 'planetTextureQuality', 'solarScale'];
 
 /**
  * Runs the universe: owns the frame loop, the clocks and the scene the camera is in, and
@@ -68,6 +85,8 @@ export class CosmosEngine {
 	private station: Station | null = null;
 	/** The scene being left, still visible while the next one fades in. */
 	private leaving: { station: Station; time: number; duration: number } | null = null;
+	private links: LinkGraph | null = null;
+	private highlighted: string | null = null;
 	private journey = 0;
 	private loop = 0;
 	private last = 0;
@@ -160,6 +179,30 @@ export class CosmosEngine {
 		return this.station?.scene.bodies() ?? [];
 	}
 
+	/** Any object that exists, in the vault's universe or in one of the real places. */
+	resolve(id: string): CosmosNode | undefined {
+		return this.model?.byId.get(id) ?? placeNode(id);
+	}
+
+	/** The fullest solar systems of the vault, which circle the black hole. */
+	private companions(): SystemNode[] {
+		return [...(this.model?.byId.values() ?? [])]
+			.filter((node): node is SystemNode => node.kind === 'system')
+			.sort((a, b) => b.noteCount - a.noteCount)
+			.slice(0, MAX_COMPANIONS);
+	}
+
+	/** The Solar System, while the camera is in it. */
+	get solarSystem(): SolarSystemScene | null {
+		const scene = this.station?.scene;
+		return scene instanceof SolarSystemScene ? scene : null;
+	}
+
+	resetTime(): void {
+		this.solarSystem?.resetTime(this.clocks.orbit);
+		this.wake();
+	}
+
 	find(id: string): BodyView | undefined {
 		return this.station?.scene.find(id);
 	}
@@ -179,6 +222,7 @@ export class CosmosEngine {
 	}
 
 	settingsChanged(changed: ReadonlySet<SettingKey>): void {
+		if (changed.has('connectionLimit') && this.station) this.station.stringsStale = true;
 		if (REBUILD_KEYS.some((key) => changed.has(key))) this.rebuildQueued = true;
 		this.start();
 		this.wake();
@@ -209,8 +253,8 @@ export class CosmosEngine {
 		this.window.cancelAnimationFrame(this.loop);
 		this.loop = -1;
 		this.journey = 0;
-		this.leaving?.station.scene.dispose();
-		this.station?.scene.dispose();
+		if (this.leaving) discard(this.leaving.station);
+		if (this.station) discard(this.station);
 		this.station = null;
 		this.renderer.dispose();
 		this.canvas.remove();
@@ -219,19 +263,28 @@ export class CosmosEngine {
 	// --- Model -------------------------------------------------------------------------
 
 	/** Shows a new version of the universe. The camera stays where it is if that place still exists. */
-	setModel(model: CosmosModel, start?: Viewpoint | null): void {
+	setModel(model: CosmosModel, start?: Viewpoint | null, place?: PlaceId | null): void {
 		const previous = this.model;
 		this.model = model;
 		this.wake();
 		const { station } = this;
 		if (!station) {
-			void this.open(start && this.valid(start) ? start : null);
+			void this.open(start && this.valid(start) ? start : null, place ?? null);
 			return;
 		}
+		// Real places do not depend on the vault.
+		if (isPlace(station.scene.node)) return;
 		const here = model.byId.get(station.scene.node.id);
 		const grown = previous !== null && previous.stage !== model.stage && previous.root.id === station.scene.node.id;
+		const old = station.scene.node;
+		if (here?.kind === 'galaxy' && old.kind === 'galaxy' && (here.traits.model !== old.traits.model || here.traits.type !== old.traits.type)) {
+			// Another galaxy: leave this one behind and fly into the new one.
+			void this.travel(here, null, 'out');
+			return;
+		}
 		if (here && isSceneNode(here) && here.kind === station.scene.node.kind && !grown) {
 			station.scene.sync(here);
+			station.stringsStale = true;
 			if (station.focus && !model.byId.has(station.focus)) this.focus(null);
 			return;
 		}
@@ -245,20 +298,21 @@ export class CosmosEngine {
 		return node !== undefined && isSceneNode(node);
 	}
 
-	private async open(point: Viewpoint | null): Promise<void> {
+	private async open(point: Viewpoint | null, place: PlaceId | null): Promise<void> {
 		const { model } = this;
 		if (!model) return;
-		const node = (point && (model.byId.get(point.scene) as SceneNode)) ?? model.root;
+		const elsewhere = place && placeNode(place);
+		const node = elsewhere && isSceneNode(elsewhere) ? elsewhere : ((point && (model.byId.get(point.scene) as SceneNode)) ?? model.root);
 		const trip = ++this.journey;
 		const station = await this.build(node);
 		if (trip !== this.journey) {
-			station.scene.dispose();
+			discard(station);
 			return;
 		}
 		this.station = station;
 		this.journey = 0;
 		this.updateStation(station, 0);
-		if (point) {
+		if (point && node.id === point.scene) {
 			station.focus = point.focus && station.scene.find(point.focus) ? point.focus : null;
 			station.controls.jump(this.anchorFor(station, station.focus), point.pose);
 			this.limit(station);
@@ -278,7 +332,7 @@ export class CosmosEngine {
 
 	/** Moves to an object. `enter` goes inside systems, galaxies and universes; `look` stays outside. */
 	async goTo(id: string, mode: 'look' | 'enter', pose?: Pose): Promise<void> {
-		const node = this.model?.byId.get(id);
+		const node = this.resolve(id);
 		if (!node || !this.station) return;
 		const inside = mode === 'enter' && isSceneNode(node);
 		// Looking at the star of the system the camera is already in does not leave the system.
@@ -289,7 +343,7 @@ export class CosmosEngine {
 			this.focus(focus, pose);
 			return;
 		}
-		const direction = isAncestor(this.station.scene.node, scene) ? 'in' : 'out';
+		const direction = isAncestor(this.station.scene.node, scene) || isPlace(scene) ? 'in' : 'out';
 		await this.travel(scene, focus, direction, pose);
 	}
 
@@ -317,7 +371,7 @@ export class CosmosEngine {
 			if (direction === 'in') {
 				const gate = this.gateTo(from.scene, node);
 				const { controls } = from;
-				controls.minDistance = 1e-3;
+				controls.minDistance = 1e-9;
 				if (gate) controls.fly(this.anchorFor(from, gate.node.id), { distance: gate.radius * (gate.node.kind === 'system' ? 5 : 1.6) }, time, resolve);
 				else resolve();
 			} else {
@@ -326,7 +380,7 @@ export class CosmosEngine {
 		});
 		const [next] = await Promise.all([building, flight]);
 		if (trip !== this.journey || this.station !== from) {
-			next.scene.dispose();
+			discard(next);
 			return;
 		}
 		// Objects take their places before the camera decides where to look from.
@@ -341,14 +395,14 @@ export class CosmosEngine {
 			if (origin) next.controls.jump(this.anchorFor(next, origin.node.id), { yaw, pitch, distance: origin.radius * (origin.node.kind === 'system' ? 7 : 2) });
 			else next.controls.jump(this.anchorFor(next, null), { yaw, pitch, distance: next.scene.homeDistance * 4.5 });
 			next.controls.fly(this.anchorFor(next, next.focus), end, 3);
-			this.leaving?.station.scene.dispose();
-			this.leaving = { station: from, time: 0, duration: 1 };
+			if (this.leaving) discard(this.leaving.station);
+			this.leaving = { station: from, time: 0, duration: from.scene.node.id === node.id ? 2 : 1.1 };
 			// The old camera keeps moving while its picture fades.
 			const gate = direction === 'in' ? this.gateTo(from.scene, node)?.node.id : undefined;
 			from.controls.fly(this.anchorFor(from, gate ?? null), { distance: from.controls.distance * (direction === 'in' ? 0.4 : 1.7) }, 1.4);
 		} else {
 			next.controls.jump(this.anchorFor(next, next.focus), end);
-			from.scene.dispose();
+			discard(from);
 		}
 		this.station = next;
 		this.limit(next);
@@ -360,17 +414,23 @@ export class CosmosEngine {
 	private async build(node: SceneNode): Promise<Station> {
 		const { textures } = this.renderer;
 		const noise = await this.renderer.prepare();
+		if (node.kind === 'system') await textures.prepareReal();
 		const moonSize = { low: 512, medium: 512, high: 1024, ultra: 2048 }[this.settings.planetTextureQuality];
 		let scene: CosmosScene;
-		if (node.kind === 'system') scene = new SystemScene(node, textures, moonSize, noise);
+		if (node.id === SOL && node.kind === 'system') scene = new SolarSystemScene(node, textures, noise, this.settings.solarScale, this.clocks.orbit);
+		else if (node.kind === 'system') scene = new SystemScene(node, textures, moonSize, noise);
 		else if (node.kind === 'galaxy') scene = new GalaxyScene(node, textures, noise);
 		else if (node.kind === 'universe') scene = new UniverseScene(node, textures);
-		else scene = new MultiverseScene(node, textures, noise);
+		else if (node.kind === 'multiverse') scene = new MultiverseScene(node, textures, noise);
+		else scene = new BlackHoleScene(node, textures, noise, this.companions());
 		this.events.log?.('scene', node.kind, node.name);
-		const camera = new PerspectiveCamera(46, this.width / this.height, 0.1, 10000);
+		const camera = new PerspectiveCamera(FIELD_OF_VIEW, this.width / this.height, 0.1, 10000);
+		const star = node.kind === 'system' ? starTint(node.traits.temperature) : null;
+		const strings = new ConnectionField(scene.radius, node.kind === 'system' ? node.traits.radius : 0, star ? new Vector3(star.r, star.g, star.b) : new Vector3(1, 0.86, 0.68));
+		scene.layers.main.add(strings.mesh);
 		const { back, volume, main } = scene.layers;
 		await Promise.all([back, volume, main].map((layer) => this.renderer.gl.compileAsync(layer, camera)));
-		return { scene, camera, controls: new CameraController(), focus: null };
+		return { scene, camera, eye: camera.clone(), origin: new Vector3(), controls: new CameraController(), focus: null, strings, stringsStale: true };
 	}
 
 	private limit({ controls, scene, focus }: Station): void {
@@ -393,8 +453,10 @@ export class CosmosEngine {
 	private homePose(scene: CosmosScene): Pose {
 		const angle = HOME_ANGLES[this.settings.cameraPosition];
 		// A disc seen too flat hides its arms.
-		const pitch = scene.node.kind === 'galaxy' && this.settings.cameraPosition === 'cinematic' ? 0.62 : angle.pitch;
-		return { yaw: this.clearestYaw(scene, angle.yaw, pitch), pitch, distance: scene.homeDistance * this.settings.defaultZoom * this.narrowness };
+		const model = scene.node.kind === 'galaxy' ? scene.node.traits.model : undefined;
+		const flattering = model ? GALAXIES[model].view : 0.7;
+		const pitch = scene.node.kind === 'galaxy' && this.settings.cameraPosition === 'cinematic' ? flattering : angle.pitch;
+		return { yaw: this.clearestYaw(scene, angle.yaw, pitch), pitch, distance: scene.homeDistance * (scene.node.kind === 'galaxy' ? 1 + 0.16 * Math.sin(pitch) : 1) * this.settings.defaultZoom * this.narrowness };
 	}
 
 	/** Tall panes show less at the sides, so the camera steps back. */
@@ -427,16 +489,16 @@ export class CosmosEngine {
 		if (node.kind === 'planet' || node.kind === 'moon') {
 			// Arrive on the day side with the terminator in view.
 			const sunward = Math.atan2(-position.x, -position.z);
-			const reach = node.kind === 'planet' ? Math.max(radius * 3.8, Math.min(node.traits.extent * 1.5, radius * 6.5)) : radius * 6;
+			const reach = node.kind === 'planet' ? Math.max(radius * (node.source.type === 'real' ? (this.shift > 0 && this.width <= 760 ? 8 : 4.3) : 3.8), Math.min(node.traits.extent * 1.5, radius * 6.5)) : radius * 6;
 			return { yaw: sunward + 0.95, pitch: 0.24, distance: reach };
 		}
-		const factor = { system: station.scene.node.kind === 'system' ? 4.4 : 26, galaxy: 3.4, cluster: 2.8, universe: 3.2, multiverse: 3 }[node.kind];
+		const factor = { blackhole: 1, system: station.scene.node.kind === 'system' ? 4.4 : 26, galaxy: 3.4, cluster: 2.8, universe: 3.2, multiverse: 3 }[node.kind];
 		return { yaw, pitch: clamp(pitch, 0.12, 0.7), distance: radius * factor };
 	}
 
 	/** The object in `scene` that contains `node`. */
 	private gateTo(scene: CosmosScene, node: CosmosNode): BodyView | undefined {
-		for (let at: CosmosNode | null = this.model?.byId.get(node.id) ?? node; at; at = at.parent) {
+		for (let at: CosmosNode | null = this.resolve(node.id) ?? node; at; at = at.parent) {
 			const body = scene.find(at.id);
 			if (body && at.id !== scene.node.id) return body;
 		}
@@ -485,7 +547,7 @@ export class CosmosEngine {
 	private idle(now: number, station: Station): boolean {
 		const { yaw, pitch, distance } = station.controls.pose;
 		const pose = `${yaw.toFixed(5)} ${pitch.toFixed(5)} ${distance.toPrecision(6)}`;
-		const busy = this.motion > 0 || pose !== this.lastPose || station.controls.flying || this.leaving !== null || this.journey > 0 || this.renderer.textures.pending > 0 || this.fade < 1;
+		const busy = this.motion > 0 || pose !== this.lastPose || station.controls.flying || this.leaving !== null || this.journey > 0 || this.renderer.textures.pending > 0 || this.fade < 1 || station.strings.busy;
 		this.lastPose = pose;
 		if (busy || this.stillSince === 0) {
 			this.stillSince = now;
@@ -511,29 +573,58 @@ export class CosmosEngine {
 			leaving.time += dt;
 			mix = 1 - clamp(leaving.time / leaving.duration, 0, 1);
 			if (mix <= 0) {
-				leaving.station.scene.dispose();
+				discard(leaving.station);
 				this.leaving = null;
 			} else this.updateStation(leaving.station, dt);
 		}
 		this.fade = Math.min(1, this.fade + dt * 0.8);
 		this.renderer.render(
-			{ layers: station.scene.layers, camera: station.camera },
-			this.leaving ? { layers: this.leaving.station.scene.layers, camera: this.leaving.station.camera } : null,
+			{ layers: station.scene.layers, camera: station.eye },
+			this.leaving ? { layers: this.leaving.station.scene.layers, camera: this.leaving.station.eye } : null,
 			mix * mix * (3 - 2 * mix),
 			settings,
 			this.fade,
 		);
 	}
 
+	/** Moves the picture aside while a report covers the right part of the view. */
+	shift = 0;
+	private shifted = 0;
+	private raised = 0;
+	/** Pixels by which the centre of the picture currently lies left of and above the middle. */
+	get offset(): { x: number; y: number } {
+		return { x: this.shifted, y: this.raised };
+	}
+
+	private applyShift(camera: PerspectiveCamera, dt: number): void {
+		// Reports lie on the right of wide panes and along the bottom of narrow ones.
+		const wide = this.width > 760;
+		const ease = dt > 0 ? damping(5, dt) : 0;
+		this.shifted += ((this.shift > 0 && wide ? Math.min(230, this.width * 0.2) : 0) - this.shifted) * ease;
+		this.raised += ((this.shift > 0 && !wide ? this.height * 0.28 : 0) - this.raised) * ease;
+		if (this.shifted + this.raised > 0.5) camera.setViewOffset(this.width, this.height, this.shifted, this.raised, this.width, this.height);
+		else if (camera.view) camera.clearViewOffset();
+	}
+
 	private updateStation(station: Station, dt: number): void {
 		const { camera, controls, scene } = station;
 		camera.aspect = this.width / this.height;
+		this.applyShift(camera, dt);
 		controls.limited = this.settings.limitCamera;
+		// A slightly wider view while crossing large distances gives a sense of speed.
+		camera.fov = FIELD_OF_VIEW + (this.gentle ? controls.rush * 9 : 0);
 		controls.update(dt, camera);
+		if (scene.floating) station.origin.copy(controls.focusPoint);
+		const { eye, origin } = station;
+		eye.copy(camera, false);
+		eye.position.sub(origin);
+		eye.updateMatrixWorld();
 		const frame: Frame = {
 			clocks: this.clocks,
 			dt,
 			starDt: this.motion,
+			origin,
+			focus: controls.focusPoint,
 			camera,
 			pixelHeight: this.renderer.pixelHeight,
 			settings: this.settings,
@@ -541,6 +632,48 @@ export class CosmosEngine {
 			focusId: station.focus,
 		};
 		scene.update(frame);
+		if (station.stringsStale) this.tieStrings(station);
+		station.strings.update(frame, this.settings.connections ? this.settings.connectionStrength : 0);
+	}
+
+	/** Ties the links of the vault to the bodies of a scene. */
+	private tieStrings(station: Station): void {
+		station.stringsStale = false;
+		const { model, links } = this;
+		const { node } = station.scene;
+		if (!model || !links || node.source.type === 'real') return;
+		const find = (id: string): BodyView | undefined => station.scene.find(id);
+		const edges = sceneEdges(links, model, node, (id) => find(id) !== undefined);
+		// A folder holds on to its notes; these strings only show when either is pointed at.
+		const families = node.children.flatMap((child) => (child.kind === 'planet' ? child.children.map((moon): [string, string] => [child.id, moon.id]) : []));
+		station.strings.sync(edges, families, find, this.settings.connectionLimit);
+		this.events.log?.('connections', edges.length);
+	}
+
+	/** Shows which notes and folders belong together with an object: its links, or those of everything in it. */
+	highlight(id: string | null): void {
+		if (id === this.highlighted) return;
+		this.highlighted = id;
+		const ids = new Set<string>();
+		const add = (node: CosmosNode | undefined): void => {
+			if (!node) return;
+			ids.add(node.id);
+			node.children.forEach(add);
+		};
+		if (id && id !== this.station?.scene.node.id) add(this.resolve(id));
+		this.station?.strings.highlight(ids);
+		this.wake();
+	}
+
+	/** Bodies tied to the highlighted object. */
+	get connected(): ReadonlySet<string> {
+		return this.station?.strings.connected ?? NOTHING;
+	}
+
+	setLinks(links: LinkGraph): void {
+		this.links = links;
+		if (this.station) this.station.stringsStale = true;
+		this.wake();
 	}
 
 	/** Zooming far enough in or out continues into the neighbouring scale. */
@@ -562,7 +695,7 @@ export class CosmosEngine {
 		void this.build(station.scene.node).then((next) => {
 			const { pose } = station.controls;
 			if (trip !== this.journey || this.station !== station) {
-				next.scene.dispose();
+				discard(next);
 				return;
 			}
 			next.focus = station.focus;
@@ -573,6 +706,12 @@ export class CosmosEngine {
 			this.journey = 0;
 		});
 	}
+}
+
+/** Frees everything a station holds on the GPU. */
+function discard({ scene, strings }: Station): void {
+	strings.dispose();
+	scene.dispose();
 }
 
 /** The innermost object with a scene of its own that contains `node`. */

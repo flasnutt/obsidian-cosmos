@@ -1,5 +1,9 @@
 import { setIcon } from 'obsidian';
 import { displayName, KIND_NAMES } from '../navigation/SearchController';
+import { realBody } from '../core/Places';
+import { GALAXIES } from '../data/galaxies';
+import { REPORTS } from '../data/reports';
+import { bodyOf, type BodyId } from '../data/solarSystem';
 import type { CosmosSettings } from '../settings/SettingsTypes';
 import type { CosmosNode, FileEntry, GalaxyNode, SystemNode } from '../types';
 import { formatBytes, formatDate, plural } from '../utils/Helpers';
@@ -17,6 +21,8 @@ export interface PanelEvents {
 	enter: (node: CosmosNode) => void;
 	go: (node: CosmosNode) => void;
 	close: () => void;
+	report: (id: BodyId) => void;
+	links: (path: string) => { node: CosmosNode; count: number }[];
 	file: (path: string) => FileEntry | undefined;
 	folder: (path: string) => FolderDetails | undefined;
 }
@@ -64,21 +70,50 @@ export class InformationPanel {
 			facts.createEl('dt', { text: name });
 			facts.createEl('dd', { text: value });
 		};
-		if (node.source.type === 'file') this.fileFacts(node.source.path, fact);
+		const real = realBody(node) ?? (node.kind === 'planet' ? (node.traits.model ?? null) : null);
+		if (node.source.type === 'real') this.realFacts(node, fact);
+		else if (node.source.type === 'file') this.fileFacts(node.source.path, fact);
 		else this.groupFacts(node, fact);
 
+		if (real && node.source.type !== 'real') fact('Modeled on', bodyOf(real).name);
 		const actions = element.createDiv({ cls: 'cosmos-info-actions' });
+		if (node.source.type === 'real' && real) actions.createEl('button', { cls: 'mod-cta', text: 'Read report' }).addEventListener('click', () => events.report(real));
 		if (node.source.type === 'file') {
 			const { path } = node.source;
 			actions.createEl('button', { cls: 'mod-cta', text: 'Open note' }).addEventListener('click', () => events.open(path));
-		} else if (node.kind === 'system' || node.kind === 'galaxy' || node.kind === 'universe') {
+		} else if (node.source.type !== 'real' && (node.kind === 'system' || node.kind === 'galaxy' || node.kind === 'universe')) {
 			actions.createEl('button', { cls: 'mod-cta', text: `Explore ${node.kind === 'system' ? 'solar system' : node.kind}` }).addEventListener('click', () => events.enter(node));
 		}
 		if (node.source.type === 'folder' && node.source.path !== '/') {
 			const { path } = node.source;
 			actions.createEl('button', { text: 'Show in file explorer' }).addEventListener('click', () => events.reveal(path));
 		}
+		if (real && node.source.type !== 'real') actions.createEl('button', { text: `Report on ${bodyOf(real).name}` }).addEventListener('click', () => events.report(real));
+		if (node.source.type === 'file') this.linked(node.source.path);
 		this.contents(node);
+	}
+
+	private linked(path: string): void {
+		const links = this.events.links(path);
+		if (links.length === 0) return;
+		const list = this.element.createDiv({ cls: 'cosmos-info-list' });
+		list.createDiv({ cls: 'cosmos-info-list-title', text: `Linked with ${plural(links.length, 'note')}` });
+		for (const { node, count } of links.slice(0, LISTED)) {
+			const row = list.createEl('button', { cls: 'cosmos-info-row' });
+			row.createSpan({ cls: 'cosmos-info-row-name', text: displayName(node) });
+			row.createSpan({ cls: 'cosmos-info-row-detail', text: count > 1 ? `${count} links` : '' });
+			row.addEventListener('click', () => this.events.go(node));
+		}
+	}
+
+	private realFacts(node: CosmosNode, fact: (name: string, value: string | null | undefined) => void): void {
+		const id = realBody(node);
+		if (!id) return;
+		const body = bodyOf(id);
+		fact('Diameter', `${Math.round(body.radius * 2).toLocaleString()} km`);
+		fact('Gravity', `${body.gravity} m/s²`);
+		fact('Temperature', REPORTS[id].temperature);
+		if (body.moonOrbit) fact('Orbit', `${Math.abs(body.moonOrbit.period).toLocaleString(undefined, { maximumFractionDigits: 1 })} days`);
 	}
 
 	private fileFacts(path: string, fact: (name: string, value: string | null | undefined) => void): void {
@@ -110,7 +145,14 @@ export class InformationPanel {
 			fact('Orbiting', orbiting(node));
 		}
 		if (node.kind === 'galaxy') {
-			fact('Type', galaxyType(node));
+			const { model } = node.traits;
+			if (model) {
+				const real = GALAXIES[model];
+				fact('Modeled on', real.catalog === real.name ? real.name : `${real.name}, ${real.catalog}`);
+				fact('Type', real.kind);
+				fact('Diameter', `${real.diameter.toLocaleString()} light years`);
+				fact('Distance', real.distance > 0 ? `${real.distance.toLocaleString()} light years` : null);
+			} else fact('Type', galaxyType(node));
 			fact('Solar systems', node.children.length.toLocaleString());
 		}
 		if (node.kind === 'cluster' || node.kind === 'universe') fact('Galaxies', countGalaxies(node).toLocaleString());
@@ -122,7 +164,7 @@ export class InformationPanel {
 		for (const child of node.children.slice(0, LISTED)) {
 			const row = list.createEl('button', { cls: 'cosmos-info-row' });
 			row.createSpan({ cls: 'cosmos-info-row-name', text: displayName(child) });
-			row.createSpan({ cls: 'cosmos-info-row-detail', text: child.source.type === 'file' ? '' : plural(child.noteCount, 'note') });
+			row.createSpan({ cls: 'cosmos-info-row-detail', text: child.source.type === 'file' ? '' : child.source.type === 'real' ? '' : plural(child.noteCount, 'note') });
 			row.addEventListener('click', () => this.events.go(child));
 		}
 		if (node.children.length > LISTED) list.createDiv({ cls: 'cosmos-info-more', text: `${(node.children.length - LISTED).toLocaleString()} more` });
@@ -132,6 +174,8 @@ export class InformationPanel {
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 function describe(node: CosmosNode): string {
+	const real = realBody(node);
+	if (real) return { star: 'Star', planet: 'Planet', 'dwarf planet': 'Dwarf planet', moon: 'Moon' }[bodyOf(real).class];
 	if (node.source.type === 'file') return node.parent?.kind === 'planet' ? 'Moon' : node.kind === 'planet' ? 'Planet, a single note' : 'Minor planet';
 	return KIND_NAMES[node.kind];
 }

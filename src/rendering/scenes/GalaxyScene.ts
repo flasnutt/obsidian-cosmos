@@ -1,5 +1,6 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Points, Scene, ShaderMaterial, Vector3, type Texture } from 'three';
 import type { GalaxyNode, SceneNode, SystemNode } from '../../types';
+import { GALAXIES } from '../../data/galaxies';
 import { clamp } from '../../utils/MathUtils';
 import { Backdrop } from '../Backdrop';
 import { set } from '../TextureGenerator';
@@ -10,6 +11,7 @@ import { starTint } from '../StarRenderer';
 import type { TextureGenerator } from '../TextureGenerator';
 import type { BodyView, CosmosScene } from './CosmosScene';
 
+/** Scene units for a galaxy as wide as the Milky Way. */
 const DISC = 100;
 
 interface SystemStar extends BodyView {
@@ -20,10 +22,11 @@ interface SystemStar extends BodyView {
 }
 
 export class GalaxyScene implements CosmosScene {
-	readonly layers: Layers = { back: new Scene(), volume: new Scene(), main: new Scene() };
+	readonly layers: Layers = { back: new Scene(), volume: new Scene(), main: new Scene(), sharp: true };
 	readonly centre = new Vector3();
-	readonly radius = DISC;
-	readonly homeDistance = DISC * 2.05;
+	/** Radius of the disc. Real galaxies differ widely in size, and so does the journey through them. */
+	readonly radius: number;
+	readonly homeDistance: number;
 	readonly closest = 1.2;
 	private readonly turning = [new Group(), new Group()] as const;
 	private readonly galaxy: GalaxyBody;
@@ -39,7 +42,10 @@ export class GalaxyScene implements CosmosScene {
 		textures: TextureGenerator,
 		private readonly noise: Texture,
 	) {
-		this.galaxy = new GalaxyBody(node, textures, DISC);
+		const { model } = node.traits;
+		this.radius = DISC * (model ? clamp(Math.sqrt(GALAXIES[model].diameter / 100_000), 0.55, 1.4) : 1);
+		this.homeDistance = this.radius * 2.35;
+		this.galaxy = new GalaxyBody(node, textures, noise, this.radius);
 		this.backdrop = new Backdrop(this.layers.back, { seed: node.seed, band: 0, stars: 0.35, galaxies: 0.35 }, textures);
 		this.turning[0].add(this.galaxy.stars);
 		this.turning[1].add(this.galaxy.mesh);
@@ -89,7 +95,7 @@ void main() {
 		for (const star of this.systems.values()) star.leaving = !ids.has(star.node.id);
 		for (const child of this.node.children) {
 			if (child.kind !== 'system') continue;
-			const local = new Vector3(...child.traits.position).multiplyScalar(DISC);
+			const local = new Vector3(...child.traits.position).multiplyScalar(this.radius);
 			const known = this.systems.get(child.id);
 			if (known) {
 				known.node = child;
@@ -118,7 +124,7 @@ void main() {
 		for (const plan of plans) {
 			const key = `${plan.id}:${plan.kind}`;
 			if (this.nebulae.has(key)) continue;
-			const nebula = new NebulaBody(plan, this.noise, new Vector3(...plan.position).multiplyScalar(DISC), plan.radius * DISC, 0.8);
+			const nebula = new NebulaBody(plan, this.noise, new Vector3(...plan.position).multiplyScalar(this.radius), plan.radius * this.radius, 1, true);
 			this.turning[1].add(nebula.mesh);
 			this.nebulae.set(key, nebula);
 		}
@@ -131,7 +137,7 @@ void main() {
 			group.updateMatrixWorld();
 		}
 		this.backdrop.update(frame);
-		this.galaxy.update(frame);
+		this.galaxy.update(frame, frame.focus);
 		if (this.density !== frame.settings.nebulaDensity) this.growNebulae(frame.settings.nebulaDensity);
 		for (const [key, nebula] of this.nebulae) {
 			nebula.update(frame);

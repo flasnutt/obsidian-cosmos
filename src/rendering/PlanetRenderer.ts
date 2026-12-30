@@ -25,10 +25,11 @@ import {
 } from 'three';
 import type { Archetype, MoonNode, Orbit, PlanetNode } from '../types';
 import { TAU, clamp, hashString } from '../utils/MathUtils';
-import { set } from './TextureGenerator';
 import { LIGHTING, RINGS, type LightUniforms } from './Lighting';
 import type { Frame } from './Renderer';
-import { BLACK, disposeMaps, type MoonMaps, type PlanetMaps, type TextureGenerator } from './TextureGenerator';
+import type { BodyId, RealBody } from '../data/solarSystem';
+import { REAL_LOOKS } from './RealLooks';
+import { BLACK, disposeMaps, set, type MoonMaps, type PlanetMaps, type TextureGenerator } from './TextureGenerator';
 import { NOISE } from './shaders/noise';
 
 /** Position on an orbit around the origin at the given time. */
@@ -47,7 +48,7 @@ export function orbitPosition(orbit: Orbit, time: number, out: Vector3): Vector3
 	return out.set(x * c + flat * s, y, -x * s + flat * c);
 }
 
-interface Air {
+export interface Air {
 	/** Optical depth straight up, for red, green and blue. */
 	depth: [number, number, number];
 	haze: number;
@@ -65,15 +66,18 @@ const AIR: Partial<Record<Archetype, Air>> = {
 	iceGiant: { depth: [0.03, 0.08, 0.14], haze: 0.05, height: 0.01, clouds: 0 },
 };
 
+const FLAT = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
+
 const SURFACE_VERTEX = /* glsl */ `
 varying vec2 vUv; varying vec3 vWorld;
 void main() { vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 
 const SURFACE_FRAGMENT = /* glsl */ `
 varying vec2 vUv; varying vec3 vWorld;
-uniform sampler2D uColor, uNormal, uColor2, uNormal2;
-uniform float uSwap, uClouds, uCloudShift, uLava, uAirless, uFade, uRingSeed, uShadows, uTime;
-uniform vec3 uCentre, uAir, uAxis;
+uniform sampler2D uColor, uNormal, uColor2, uNormal2, uLights;
+uniform float uCities, uGas, uSwap, uClouds, uCloudShift, uLava, uAirless, uFade, uRingSeed, uShadows, uTime;
+uniform vec3 uCentre, uAir, uAxis, uHostTint;
+uniform vec4 uHost;
 uniform float uRadius, uRings;
 uniform mat3 uSpin;
 ${NOISE}
@@ -87,12 +91,14 @@ void main() {
 	vec3 albedo = surface.rgb * surface.rgb;
 	vec3 up = normalize(vWorld - uCentre);
 	vec3 n = normalize(uSpin * (packed.xyz * 2.0 - 1.0));
-	vec3 toSun = normalize(-vWorld), toEye = normalize(cameraPosition - vWorld);
+	vec3 toSun = normalize(uSunPos - vWorld), toEye = normalize(cameraPosition - vWorld);
 	float day = dot(up, toSun), ndl = max(dot(n, toSun), 0.0), ndv = max(dot(n, toEye), 0.02);
 
 	// Dusty, airless ground scatters light back evenly; dense air behaves more like matte paint.
 	float seeliger = 2.0 * ndl / (ndl + ndv + 0.05);
 	float diffuse = mix(ndl, ndl * 0.45 + seeliger * 0.42 * smoothstep(0.0, 0.25, ndl), uAirless);
+	// Deep gas darkens towards the edge of the disc.
+	diffuse *= mix(1.0, pow(ndv, 0.35), uGas);
 	diffuse *= smoothstep(-0.03, 0.06, day);
 	vec3 color = albedo * diffuse;
 
@@ -129,6 +135,17 @@ void main() {
 	vec3 sun = sunlightAt(vWorld);
 	color = color * sun * light + albedo * uAmbient * 0.09 * (0.6 + 0.4 * dot(n, toEye));
 
+	if (uCities > 0.0) {
+		// City lights come on at dusk and shine through thin cloud.
+		float lights = texture2D(uLights, vUv).r;
+		float dusk = smoothstep(0.02, -0.16, day);
+		color += vec3(1.0, 0.72, 0.38) * lights * lights * dusk * uCities * (1.0 - 0.75 * pickNormal(vUv + vec2(uCloudShift, 0.0)).a);
+		// Aurora ovals around both magnetic poles
+		float ring = abs(asin(clamp(dot(normalize(transpose(uSpin) * up), normalize(vec3(0.05, 1.0, 0.16))), -1.0, 1.0)));
+		float oval = exp(-pow((ring - 1.17 + 0.02 * gnoise(vec3(up.xz * 9.0, uTime * 0.03))) / 0.055, 2.0)) * smoothstep(0.05, -0.25, day);
+		if (oval > 0.01) color += vec3(0.10, 0.62, 0.30) * oval * 0.11 * (0.4 + 0.8 * max(gnoise(vec3(up.xz * 16.0, uTime * 0.05)) + 0.3, 0.0));
+	}
+	if (uHost.w > 0.0) color += albedo * planetshine(vWorld, n, uHost) * uHostTint;
 	if (uLava > 0.0) {
 		float glow = packed.a * (0.75 + 0.25 * gnoise(vec3(vUv * 40.0, uTime * 0.15)));
 		color += (vec3(1.0, 0.20, 0.03) * glow * 1.4 + vec3(1.0, 0.55, 0.15) * glow * glow * 1.6) * uLava;
@@ -145,7 +162,7 @@ ${LIGHTING}
 vec2 hit(vec3 o, vec3 d, float r) { float b = dot(o, d); vec3 q = o - b * d; float h = r * r - dot(q, q); if (h < 0.0) return vec2(1e5, -1e5); h = sqrt(h); return vec2(-b - h, -b + h); }
 float density(vec3 p) { return exp(-max(length(p) - 1.0, 0.0) / uHeight); }
 void main() {
-	vec3 o = (cameraPosition - uCentre) / uRadius, d = normalize(vWorld - cameraPosition), s = normalize(-uCentre);
+	vec3 o = (cameraPosition - uCentre) / uRadius, d = normalize(vWorld - cameraPosition), s = normalize(uSunPos - uCentre);
 	vec2 shell = hit(o, d, uTop), ground = hit(o, d, 1.0);
 	float t0 = max(shell.x, 0.0), t1 = ground.x > 0.0 && ground.x < 1e4 ? ground.x : shell.y;
 	if (t1 <= t0) discard;
@@ -183,7 +200,7 @@ void main() {
 	float r = length(vWorld - uCentre) / uRadius;
 	float a = ringOpacity(r, uRingSeed, fwidth(r));
 	if (a < 0.004) discard;
-	vec3 toSun = normalize(-vWorld), toEye = normalize(cameraPosition - vWorld);
+	vec3 toSun = normalize(uSunPos - vWorld), toEye = normalize(cameraPosition - vWorld);
 	float sunSide = dot(toSun, uAxis), eyeSide = dot(toEye, uAxis);
 	// Lit from behind, thin parts of the ring glow and dense parts turn dark.
 	float reflected = 0.62 * a, transmitted = a * (1.0 - a) * 0.95;
@@ -199,7 +216,16 @@ const premultiplied = { transparent: true, depthWrite: false, blending: CustomBl
 /** One planet: surface, atmosphere and rings. Fine textures are only painted while it is large on screen. */
 export class PlanetBody {
 	readonly group = new Group();
+	/** True position in the scene. */
 	readonly position = new Vector3();
+	/** Position relative to the origin used for drawing. */
+	private readonly shown = new Vector3();
+	private readonly orientation = new Quaternion();
+	/** The planet a real moon circles, which lights its night side. */
+	readonly host = new Vector4();
+	readonly hostTint = new Vector3(1, 1, 1);
+	/** Real world this planet shows, if any. */
+	readonly model: BodyId | null;
 	private readonly surface: Mesh<SphereGeometry, ShaderMaterial>;
 	private readonly air: Mesh<SphereGeometry, ShaderMaterial> | null = null;
 	private readonly ring: Mesh<RingGeometry, ShaderMaterial> | null = null;
@@ -222,15 +248,21 @@ export class PlanetBody {
 		private readonly spheres: SphereSet,
 		private readonly textures: TextureGenerator,
 		light: LightUniforms,
+		private readonly real: RealBody | null = null,
 	) {
-		const { archetype, tilt, rings } = node.traits;
+		const { archetype, tilt } = node.traits;
+		this.model = real?.id ?? node.traits.model ?? null;
+		const look = this.model ? REAL_LOOKS[this.model] : null;
+		const ringKind = look?.rings ?? 0;
+		const rings = look ? ringKind > 0 : node.traits.rings;
 		this.shownRadius = node.traits.orbit.radius;
 		this.tilt.setFromAxisAngle(new Vector3(Math.cos(node.traits.orbit.phase * 3), 0, Math.sin(node.traits.orbit.phase * 3)), tilt);
 		const axis = new Vector3(0, 1, 0).applyQuaternion(this.tilt);
-		const air = AIR[archetype];
+		const air = look ? look.air : AIR[archetype];
 		const shared = {
 			...light,
-			uCentre: { value: this.position },
+			uCentre: { value: this.shown },
+			uRingKind: { value: ringKind },
 			uRadius: { value: node.traits.radius },
 			uAxis: { value: axis },
 			uFade: { value: 0 },
@@ -252,8 +284,13 @@ export class PlanetBody {
 					uSwap: { value: 0 },
 					uClouds: { value: air?.clouds ?? 0 },
 					uCloudShift: { value: 0 },
-					uLava: { value: archetype === 'volcanic' ? 1 : 0 },
-					uAirless: { value: air ? 0 : 1 },
+					uLava: { value: !look && archetype === 'volcanic' ? 1 : 0 },
+					uAirless: { value: air && air.haze > 0.001 ? 0 : 1 },
+					uGas: { value: look?.gas ? 1 : 0 },
+					uCities: { value: 0 },
+					uHost: { value: this.host },
+					uHostTint: { value: this.hostTint },
+					uLights: { value: BLACK },
 					uRings: { value: rings ? 1 : 0 },
 					uTime: { value: 0 },
 					uSpin: { value: this.normalMatrix },
@@ -280,11 +317,11 @@ export class PlanetBody {
 		}
 		if (rings) {
 			this.ring = new Mesh(
-				new RingGeometry(1.27, 2.34, 160, 1),
+				new RingGeometry(1.27, look ? 2.62 : 2.34, 256, 1),
 				new ShaderMaterial({
 					vertexShader: SURFACE_VERTEX,
 					fragmentShader: RING_FRAGMENT,
-					uniforms: { ...shared, uFade: { value: 0 }, uTint: { value: archetype === 'iceGiant' ? new Vector3(0.34, 0.36, 0.38) : new Vector3(0.8, 0.7, 0.56) } },
+					uniforms: { ...shared, uFade: { value: 0 }, uTint: { value: ringKind > 1 || (!look && archetype === 'iceGiant') ? new Vector3(0.34, 0.36, 0.38) : new Vector3(0.80, 0.71, 0.58) } },
 					side: DoubleSide,
 					...premultiplied,
 				}),
@@ -294,6 +331,18 @@ export class PlanetBody {
 			this.group.add(this.ring);
 		}
 		this.group.scale.setScalar(node.traits.radius);
+		if (real?.axes) {
+			// Mesh axes: x towards the prime meridian, y to the pole, z along the orbit
+			this.surface.scale.set(real.axes[0], real.axes[2], real.axes[1]);
+			this.air?.scale.multiply(this.surface.scale);
+		}
+		if (this.model === 'earth') void textures.lights().then((texture) => set(this.surface.material, { uLights: texture, uCities: 1.5 }));
+	}
+
+	/** Real bodies are placed from outside, by their orbit and rotation at a moment in time. */
+	place(position: Vector3, orientation: Quaternion): void {
+		this.position.copy(position);
+		this.orientation.copy(orientation);
 	}
 
 	/** Orbit radius as currently shown, for the line that marks the orbit. */
@@ -316,12 +365,21 @@ export class PlanetBody {
 	update(frame: Frame): void {
 		const { traits } = this.node;
 		const { settings, clocks, camera } = frame;
-		this.shownRadius += (traits.orbit.radius - this.shownRadius) * Math.min(1, frame.dt * 1.5);
-		orbitPosition({ ...traits.orbit, radius: this.shownRadius }, clocks.orbit, this.position);
-		this.group.position.copy(this.position);
+		if (!this.real) {
+			this.shownRadius += (traits.orbit.radius - this.shownRadius) * Math.min(1, frame.dt * 1.5);
+			orbitPosition({ ...traits.orbit, radius: this.shownRadius }, clocks.orbit, this.position);
+		}
+		this.shown.copy(this.position).sub(frame.origin);
+		this.group.position.copy(this.shown);
 		this.group.scale.setScalar(traits.radius * (this.leaving ? 0.3 + 0.7 * this.presence : 1));
 
-		const spin = this.surface.quaternion.copy(this.tilt).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), traits.spin * clocks.planetSpin));
+		const spin = this.surface.quaternion;
+		if (this.real) {
+			spin.copy(this.orientation);
+			this.ring?.quaternion.copy(spin).multiply(FLAT);
+			this.air?.quaternion.copy(spin);
+			(this.surface.material.uniforms.uAxis?.value as Vector3).set(0, 1, 0).applyQuaternion(spin);
+		} else spin.copy(this.tilt).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), traits.spin * clocks.planetSpin));
 		this.group.visible = !this.isSpeck;
 		this.normalMatrix.setFromMatrix4(this.surface.matrix.makeRotationFromQuaternion(spin));
 
@@ -345,7 +403,7 @@ export class PlanetBody {
 			uSwap: this.incoming ? this.swap : 0,
 			uCloudShift: clocks.planetSpin * 0.00035,
 			uShadows: shadows,
-			uRings: traits.rings && settings.rings ? 1 : 0,
+			uRings: this.ring && settings.rings ? 1 : 0,
 			uTime: clocks.planetSpin,
 		});
 		this.surface.visible = ready;
@@ -370,7 +428,7 @@ export class PlanetBody {
 		this.requested = size;
 		this.cancel?.();
 		const priority = this.node.id === frame.focusId ? 0 : 2 + 1 / (1 + pixels);
-		this.cancel = this.textures.planet(this.node.traits.archetype, this.node.seed, size, priority, (maps) => {
+		const deliver = (maps: PlanetMaps): void => {
 			if (!this.maps) {
 				this.maps = maps;
 				set(this.surface.material, { uColor: maps.color.texture, uNormal: maps.normal.texture });
@@ -380,7 +438,10 @@ export class PlanetBody {
 			this.incoming = maps;
 			this.swap = 0;
 			set(this.surface.material, { uColor2: maps.color.texture, uNormal2: maps.normal.texture });
-		});
+		};
+		this.cancel = this.model
+			? this.textures.realPlanet(this.model, this.node.seed, size, priority, deliver)
+			: this.textures.planet(this.node.traits.archetype, this.node.seed, size, priority, deliver);
 	}
 
 	private adopt(): void {
@@ -453,13 +514,15 @@ void main() {
 		vec3 g = vec3(fbm(sphere * 60.0 + vTurn.w * 90.0, 4), fbm(sphere * 60.0 + 17.0, 4), fbm(sphere * 60.0 - 23.0, 4));
 		local += g * 0.35 * close; albedo *= 1.0 + 0.5 * g.x * close;
 	}
-	vec3 n = normalize(vSpin * local), toSun = normalize(-vWorld), toEye = normalize(cameraPosition - vWorld);
+	vec3 n = normalize(vSpin * local), toSun = normalize(uSunPos - vWorld), toEye = normalize(cameraPosition - vWorld);
 	float tint = vTurn.w;
 	albedo *= mix(vec3(1.0), mix(vec3(1.12, 0.98, 0.84), vec3(0.88, 0.97, 1.10), fract(tint * 7.3)), 0.8) * (0.7 + 0.65 * fract(tint * 13.7));
 	float ndl = max(dot(n, toSun), 0.0), ndv = max(dot(n, toEye), 0.02);
 	float lit = (ndl * 0.4 + 0.85 * ndl / (ndl + ndv + 0.05)) * smoothstep(-0.02, 0.08, dot(normalize(vWorld - vCentre), toSun));
 	float shade = uShadows > 0.5 && vHost.w > 0.0 ? eclipse(vWorld, vHost) : 1.0;
-	gl_FragColor = vec4((albedo * lit * shade * sunlightAt(vWorld) + albedo * uAmbient * 0.09) * uFade, 1.0);
+	vec3 light = albedo * lit * shade * sunlightAt(vWorld) + albedo * uAmbient * 0.09;
+	if (vHost.w > 0.0) light += albedo * planetshine(vWorld, n, vHost) * vec3(0.95, 0.97, 1.0);
+	gl_FragColor = vec4(light * uFade, 1.0);
 }`;
 
 const SPECK_VERTEX = /* glsl */ `
@@ -469,7 +532,7 @@ ${LIGHTING}
 void main() {
 	vec4 view = viewMatrix * vec4(aPlace.xyz, 1.0);
 	float px = aPlace.w * uPixels / max(-view.z, 0.001);
-	vec3 toSun = normalize(-aPlace.xyz), toEye = normalize(cameraPosition - aPlace.xyz);
+	vec3 toSun = normalize(uSunPos - aPlace.xyz), toEye = normalize(cameraPosition - aPlace.xyz);
 	float phase = 0.5 + 0.5 * dot(toSun, toEye);
 	vLight = 0.30 * phase * min(px * px * 0.8, 1.6) * luma(sunlightAt(aPlace.xyz)) * (0.7 + 0.6 * fract(aTurn.w * 13.7)) + 0.012;
 	gl_PointSize = max(2.0, px * 2.0 + 1.0); gl_Position = projectionMatrix * view;

@@ -45,6 +45,14 @@ export class CameraController {
 		return this.flight !== null;
 	}
 
+	/** How fast a flight covers ground compared with what is in view, 0 to 1. */
+	get rush(): number {
+		const { flight } = this;
+		if (!flight) return 0;
+		const change = Math.abs(Math.log(flight.end.distance / flight.start.distance)) * 0.12 + flight.arc * 0.22;
+		return Math.min(1, change) * Math.sin(Math.PI * easeInOut(flight.time / flight.duration)) ** 2;
+	}
+
 	get pose(): Pose {
 		return { ...this.goal };
 	}
@@ -158,7 +166,7 @@ export class CameraController {
 		const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -pitch));
 		camera.quaternion.copy(turn);
 		camera.position.set(0, 0, distance).applyQuaternion(turn).add(this.target);
-		camera.near = Math.max(distance * 0.002, 0.0004);
+		camera.near = distance * 0.002;
 		camera.far = Math.max(this.reach * 30, distance * 30);
 		camera.updateProjectionMatrix();
 		camera.updateMatrixWorld();

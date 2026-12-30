@@ -1,4 +1,5 @@
 import './obsidian-stub';
+import { LinkGraph } from '../../src/core/LinkGraph';
 import { ObjectRegistry } from '../../src/core/ObjectRegistry';
 import { generateUniverse } from '../../src/core/UniverseGenerator';
 import { VaultIndex } from '../../src/core/VaultScanner';
@@ -49,8 +50,20 @@ const shell = new CosmosShell(document.getElementById('app') as HTMLElement, {
 	revealFolder: (path) => console.info('reveal', path),
 	openSettings: () => console.info('settings'),
 	log: (...details) => console.info(...details),
+	setView: (view) => Object.assign(settings, { view }),
 });
-shell.setModel(generate());
+shell.setModel(generate(), null, settings.view === 'solar' ? 'sol' : settings.view === 'blackhole' ? 'blackhole' : null);
+// Invented links: neighbours in a folder know each other, and some notes reach across folders.
+const files = [...index.files.keys()];
+const links: Record<string, Record<string, number>> = {};
+files.forEach((file, i) => {
+	const row: Record<string, number> = (links[file] = {});
+	for (const step of [1, 7 + (i % 5), 31 + (i * 13) % 97]) {
+		const other = files[(i + step) % files.length];
+		if (other && (i * step) % 5 < 2) row[other] = 1 + ((i + step) % 3);
+	}
+});
+shell.setLinks(new LinkGraph(links));
 Object.assign(window, {
 	cosmos: {
 		shell, settings, index, registry,

@@ -1,3 +1,6 @@
+import type { GalaxyId } from '../data/galaxies';
+import type { BodyId } from '../data/solarSystem';
+
 /** Shared data types. Nothing here depends on Obsidian or Three.js. */
 
 export const STAGES = ['solar', 'galaxy', 'galaxies', 'universe', 'multiverse'] as const;
@@ -34,14 +37,16 @@ export interface FolderEntry {
 
 export type Vec3 = [number, number, number];
 
-export type BodyKind = 'multiverse' | 'universe' | 'cluster' | 'galaxy' | 'system' | 'planet' | 'moon';
+export type BodyKind = 'blackhole' | 'multiverse' | 'universe' | 'cluster' | 'galaxy' | 'system' | 'planet' | 'moon';
 
 /** What a celestial body stands for. Every folder and file has at most one body. */
 export type Source =
 	| { type: 'file'; path: string }
 	| { type: 'folder'; path: string }
 	/** A container without a folder of its own, such as the multiverse around all universes. */
-	| { type: 'collection'; path: string };
+	| { type: 'collection'; path: string }
+	/** A real celestial body or place that stands for nothing in the vault. */
+	| { type: 'real'; path: string };
 
 export interface Orbit {
 	/** Semi-major axis, in units of the scene. */
@@ -69,6 +74,8 @@ export const ARCHETYPES = [
 export type Archetype = (typeof ARCHETYPES)[number];
 
 export interface PlanetTraits {
+	/** Real planet or moon whose face this planet wears. */
+	model?: BodyId;
 	archetype: Archetype;
 	radius: number;
 	/** Radius of the sphere that contains the planet, its rings and all of its moons. */
@@ -101,14 +108,34 @@ export interface StarTraits {
 
 export type GalaxyType = 'spiral' | 'barred' | 'elliptical' | 'lenticular' | 'irregular';
 
-export interface GalaxyTraits {
+/** Everything that decides how a galaxy is built. */
+export interface GalaxyForm {
 	type: GalaxyType;
 	arms: number;
 	/** Pitch of the arms in radians; larger is more open. */
 	pitch: number;
 	bulge: number;
 	dust: number;
+	/** 0 for young and blue, 1 for old and golden. */
 	warmth: number;
+	/** Half length of the central bar, 0 without one. */
+	bar: number;
+	/** How clearly arms stand out from the disc. */
+	contrast: number;
+	/** 0 for two clean arms, 1 for many ragged pieces. */
+	patchiness: number;
+	starBirth: number;
+	/** Radius of a ring of gas or dust, 0 without one. */
+	ring: number;
+	ringWidth: number;
+	lopsided: number;
+	jet: number;
+	companion: number;
+}
+
+export interface GalaxyTraits extends GalaxyForm {
+	/** The real galaxy it is modelled on. */
+	model?: GalaxyId;
 	radius: number;
 	position: Vec3;
 	/** Unit vector along the axis of rotation. */
@@ -147,7 +174,11 @@ export type SystemNode = NodeBase & { kind: 'system'; traits: StarTraits };
 export type PlanetNode = NodeBase & { kind: 'planet'; traits: PlanetTraits };
 export type MoonNode = NodeBase & { kind: 'moon'; traits: MoonTraits };
 
+/** A black hole to look at; the largest folders circle it. */
+export type BlackHoleNode = NodeBase & { kind: 'blackhole' };
+
 export type CosmosNode =
+	| BlackHoleNode
 	| MultiverseNode
 	| UniverseNode
 	| ClusterNode
@@ -157,10 +188,10 @@ export type CosmosNode =
 	| MoonNode;
 
 /** Nodes that own a scene the camera can be inside of. */
-export type SceneNode = MultiverseNode | UniverseNode | GalaxyNode | SystemNode;
+export type SceneNode = BlackHoleNode | MultiverseNode | UniverseNode | GalaxyNode | SystemNode;
 
 export const isSceneNode = (node: CosmosNode): node is SceneNode =>
-	node.kind === 'multiverse' || node.kind === 'universe' || node.kind === 'galaxy' || node.kind === 'system';
+	node.kind === 'blackhole' || node.kind === 'multiverse' || node.kind === 'universe' || node.kind === 'galaxy' || node.kind === 'system';
 
 export interface CosmosModel {
 	stage: Stage;

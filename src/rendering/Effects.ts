@@ -57,6 +57,9 @@ vec3 filmic(vec3 v) {
 void main() {
 	vec3 c = texture2D(uMap, vUv).rgb;
 	if (uBloomAmount > 0.0) c = mix(c, texture2D(uBloom, vUv).rgb, uBloomAmount);
+	// Lenses lose a little light towards the corners.
+	vec2 corner = vUv - 0.5;
+	c *= 1.0 - 0.42 * smoothstep(0.18, 0.62, dot(corner, corner));
 	c = filmic(c * uBalance * uExposure * 1.6) * uFade;
 	c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 	// Fine noise hides the steps between neighbouring dark shades.

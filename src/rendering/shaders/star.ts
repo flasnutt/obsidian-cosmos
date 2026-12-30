@@ -7,6 +7,7 @@ void main() { vObj = position; vec4 w = modelMatrix * vec4(position, 1.0); vWorl
 
 export const STAR_FRAGMENT = /* glsl */ `
 varying vec3 vObj, vWorld;
+uniform vec3 uSunPos;
 uniform float uTime, uRadius, uActivity, uGain, uFade, uSeed;
 uniform int uDetail;
 uniform vec3 uTint;
@@ -30,7 +31,7 @@ vec2 granules(vec3 p, float t) {
 }
 
 void main() {
-	vec3 p = normalize(vObj), up = normalize(vWorld), eye = normalize(cameraPosition - vWorld);
+	vec3 p = normalize(vObj), up = normalize(vWorld - uSunPos), eye = normalize(cameraPosition - vWorld);
 	float mu = max(dot(up, eye), 0.0);
 	vec3 s = p + uSeed;
 	float t = uTime;
@@ -128,6 +129,7 @@ void main() {
 /** The corona is marched through a shell; its threads follow directions away from the star. */
 export const CORONA_FRAGMENT = /* glsl */ `
 varying vec3 vObj, vWorld;
+uniform vec3 uSunPos;
 uniform float uTime, uRadius, uActivity, uGain, uFade, uSeed, uOuter;
 uniform int uSteps;
 uniform vec3 uTint;
@@ -140,7 +142,7 @@ uniform int uFlareCount;
 ${NOISE}
 ${DITHER}
 void main() {
-	vec3 o = cameraPosition / uRadius, d = normalize(vWorld - cameraPosition);
+	vec3 o = (cameraPosition - uSunPos) / uRadius, d = normalize(vWorld - cameraPosition);
 	float b = dot(o, d); vec3 nearest = o - b * d; float closest2 = dot(nearest, nearest);
 	float outer2 = uOuter * uOuter;
 	if (closest2 >= outer2) discard;
@@ -183,9 +185,10 @@ void main() {
 /** Cheap stand-in used when expensive effects are off. */
 export const GLOW_FRAGMENT = /* glsl */ `
 varying vec3 vObj, vWorld;
+uniform vec3 uSunPos;
 uniform float uRadius, uGain, uFade, uOuter; uniform vec3 uTint;
 void main() {
-	vec3 o = cameraPosition / uRadius, d = normalize(vWorld - cameraPosition);
+	vec3 o = (cameraPosition - uSunPos) / uRadius, d = normalize(vWorld - cameraPosition);
 	float r = sqrt(max(dot(o, o) - pow(dot(o, d), 2.0), 1.0));
 	gl_FragColor = vec4(uTint * (pow(r, -6.0) * 0.5 + exp(-(r - 1.0) * 14.0) * 0.5) * smoothstep(uOuter, uOuter * 0.5, r) * uGain * uFade, 0.0);
 }`;

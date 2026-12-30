@@ -1,6 +1,6 @@
 import { BackSide, Matrix4, Mesh, ShaderMaterial, SphereGeometry, Vector3, type Texture } from 'three';
 import type { GalaxyNode, SystemNode, Vec3 } from '../types';
-import { Random, clamp, hashString } from '../utils/MathUtils';
+import { Random, armAngle, clamp, hashString, smoothstep } from '../utils/MathUtils';
 import { set } from './TextureGenerator';
 import { PREMULTIPLIED, pixelRadius } from './PlanetRenderer';
 import type { Frame } from './Renderer';
@@ -39,7 +39,7 @@ const TINTS: Record<NebulaKind, [Vec3, Vec3][]> = {
 		[[0.86, 0.38, 0.24], [0.42, 0.55, 0.92]],
 	],
 };
-const GAIN: Record<NebulaKind, number> = { emission: 2.6, reflection: 2.4, dark: 1.2, planetary: 0.95, remnant: 1.5 };
+const GAIN: Record<NebulaKind, number> = { emission: 1.5, reflection: 1.35, dark: 0.7, planetary: 0.5, remnant: 0.7 };
 
 const DAY = 86400000;
 
@@ -48,14 +48,21 @@ const DAY = 86400000;
  * around folders with recent work, dust gathers around empty ones, and shells of old
  * stars mark folders nobody has touched for a long time.
  */
-export function planNebulae(galaxy: GalaxyNode, density: number, now: number, limit = 14): NebulaPlan[] {
-	const { type } = galaxy.traits;
-	if (type === 'elliptical') return [];
+export function planNebulae(galaxy: GalaxyNode, density: number, now: number, limit = 30): NebulaPlan[] {
+	const { type, starBirth, dust, arms, pitch, ring, ringWidth, bar } = galaxy.traits;
+	// Ellipticals ran out of cold gas long ago.
+	if (type === 'elliptical' && ring === 0) return [];
 	const plans: NebulaPlan[] = [];
+	const add = (rng: Random, id: string, weights: Record<NebulaKind, number>, [x, y, z]: Vec3, beside: number): void => {
+		const kind = rng.weighted(NEBULA_KINDS.map((name) => [name, weights[name]] as const));
+		const radius = rng.range(0.016, 0.040) * { emission: 1, reflection: 0.7, dark: 1.1, planetary: 0.3, remnant: 0.5 }[kind];
+		const shift = (): number => rng.range(-beside, beside) * radius;
+		plans.push({ id, kind, position: [x + shift(), y + shift() * 0.3, z + shift()], radius, seed: hashString(id) % 9973 });
+	};
 	const systems = galaxy.children.filter((child): child is SystemNode => child.kind === 'system');
 	const chance = clamp((0.30 + 2.2 / (systems.length + 4)) * density, 0, 0.95) * (type === 'lenticular' ? 0.4 : 1);
 	for (const system of systems) {
-		if (plans.length >= limit) break;
+		if (plans.length >= limit * 0.6) break;
 		const rng = new Random(hashString(`${system.id}:nebula`));
 		if (rng.next() > chance) continue;
 		const age = system.noteCount === 0 ? null : (now - system.mtime) / DAY;
@@ -67,18 +74,15 @@ export function planNebulae(galaxy: GalaxyNode, density: number, now: number, li
 					: age < 365
 						? { emission: 2, reflection: 4, dark: 2, planetary: 2, remnant: 1 }
 						: { emission: 0.5, reflection: 1, dark: 2, planetary: 4, remnant: 4 };
-		const kind = rng.weighted(NEBULA_KINDS.map((name) => [name, weights[name]] as const));
-		const small = kind === 'planetary' ? 0.42 : kind === 'remnant' ? 0.65 : 1;
-		const [x, y, z] = system.traits.position;
-		const radius = rng.range(0.055, 0.105) * small;
-		plans.push({
-			id: system.id,
-			kind,
-			// Slightly beside the star, so the system itself stays visible.
-			position: [x + rng.range(-0.5, 0.5) * radius, y + rng.range(-0.3, 0.3) * radius, z + rng.range(-0.5, 0.5) * radius],
-			radius,
-			seed: hashString(system.id) % 9973,
-		});
+		add(rng, system.id, weights, system.traits.position, 0.8);
+	}
+	// More gas where the galaxy itself keeps it: along the crests of the arms and in rings.
+	const rng = new Random(hashString(`${galaxy.id}:gas`));
+	const free = Math.min(limit - plans.length, Math.round(16 * density * (0.25 + starBirth)));
+	for (let i = 0; i < free; i++) {
+		const r = ring > 0 ? ring + rng.gaussian() * ringWidth * 0.5 : Math.max(0.2, bar * 1.1) + 0.55 * rng.next();
+		const a = ring > 0 || type === 'irregular' ? rng.next() * 6.283 : armAngle(r, pitch) - 0.10 + (Math.floor(rng.next() * arms) * 6.283) / arms + rng.gaussian() * 0.05;
+		add(rng, `${galaxy.id}:${i}`, { emission: 5 * starBirth, reflection: 2, dark: 2.5 * dust, planetary: 0.2, remnant: 0.6 }, [Math.cos(a) * r, rng.gaussian() * 0.003, Math.sin(a) * r], 0);
 	}
 	return plans;
 }
@@ -97,6 +101,8 @@ export class NebulaBody {
 		position: Vector3,
 		readonly radius: number,
 		private readonly light = 1,
+		/** Part of a galaxy's disc rather than a view from inside a system. */
+		private readonly embedded = false,
 	) {
 		const rng = new Random(plan.seed * 7 + 3);
 		const [outer, inner] = rng.pick(TINTS[plan.kind]);
@@ -131,9 +137,11 @@ export class NebulaBody {
 			}),
 		);
 		this.mesh.position.copy(position);
-		this.mesh.rotation.set(rng.range(0, 6), rng.range(0, 6), rng.range(0, 6));
-		const flat = plan.kind === 'emission' || plan.kind === 'reflection' || plan.kind === 'dark';
-		this.mesh.scale.set(radius * (flat ? rng.range(1, 1.35) : 1), radius * (flat ? rng.range(0.7, 1) : 1), radius);
+		// Clouds in a galaxy lie flat in its disc and are drawn out along the arms.
+		if (embedded) this.mesh.rotation.set(0, -Math.atan2(position.z, position.x) - 1.3, 0);
+		else this.mesh.rotation.set(rng.range(0, 6), rng.range(0, 6), rng.range(0, 6));
+		const cloud = plan.kind === 'emission' || plan.kind === 'reflection' || plan.kind === 'dark';
+		this.mesh.scale.set(radius * (cloud ? rng.range(1, 1.35) * (embedded ? 1.5 : 1) : 1), radius * (cloud ? rng.range(0.7, 1) * (embedded ? 0.55 : 1) : 1), radius);
 	}
 
 	get gone(): boolean {
@@ -148,7 +156,7 @@ export class NebulaBody {
 		const centre = new Vector3().setFromMatrixPosition(this.mesh.matrixWorld);
 		const distance = frame.camera.position.distanceTo(centre);
 		const pixels = pixelRadius(this.radius, distance, frame);
-		this.mesh.visible = settings.nebulaVisibility > 0 && pixels > 1.5;
+		this.mesh.visible = settings.nebulaVisibility > 0 && pixels > (this.embedded ? 9 : 1.5);
 		// Far first, so nearer clouds cover those behind them.
 		this.mesh.renderOrder = 10 + 1000 / (1 + distance);
 		const detail = { low: 0, medium: 1, high: 2 }[settings.nebulaDetail];
@@ -161,8 +169,9 @@ export class NebulaBody {
 			uDensity: 0.75 + 0.35 * settings.nebulaDensity,
 			uGain: GAIN[this.plan.kind] * settings.nebulaVisibility * this.light,
 			uDust: settings.darkDust,
-			uSaturation: settings.nebulaColor * 1.1,
-			uFade: this.presence,
+			uSaturation: settings.nebulaColor * (this.embedded ? 0.8 : 0.85),
+			// From afar a nebula is just a bright knot of its galaxy, which the galaxy already shows.
+			uFade: this.presence * (this.embedded ? smoothstep(9, 46, pixels) : 1),
 		});
 	}
 

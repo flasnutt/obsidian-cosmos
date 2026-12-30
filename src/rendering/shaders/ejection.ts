@@ -9,7 +9,7 @@ export const EJECTION_VERTEX = /* glsl */ `
 attribute vec2 aStrip; // along 0..1, side -1..1
 attribute vec4 aLine; // angle around the rope, distance from its axis, twist, seed
 attribute vec3 aLook; // brightness, width, kind (0 sheet, 1 fine thread, 2 dense core)
-uniform vec3 uDir, uSide;
+uniform vec3 uDir, uSide, uSunPos;
 uniform float uHeight, uSpread, uRadius, uPixel, uAge, uSeed;
 varying vec2 vStrip; varying vec3 vLook; varying float vLight, vSeed, vTop;
 ${NOISE}
@@ -40,7 +40,7 @@ void main() {
 	vec3 here = fieldLine(t), ahead = fieldLine(min(t + 0.012, 1.0)), behind = fieldLine(max(t - 0.012, 0.0));
 	float r = length(here);
 	vTop = saturate((r - 1.0) / max(uHeight - 1.0, 0.01));
-	vec3 w = here * uRadius, toEye = cameraPosition - w;
+	vec3 w = uSunPos + here * uRadius, toEye = cameraPosition - w;
 	vec3 turned = cross(normalize(ahead - behind), normalize(toEye));
 	vec3 side = normalize(turned + 1e-6);
 	float onePixel = length(toEye) * uPixel;

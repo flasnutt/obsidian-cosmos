@@ -73,6 +73,7 @@ export class StarBody {
 		const tint = starTint(temperature);
 		const shared = {
 			uTime: { value: 0 },
+			uSunPos: { value: this.group.position },
 			uRadius: { value: radius },
 			uSeed: { value: (node.seed % 613) * 0.37 },
 			uTint: { value: new Vector3(tint.r, tint.g, tint.b) },
@@ -114,6 +115,7 @@ export class StarBody {
 		const { settings, clocks } = frame;
 		const { activity } = this;
 		activity.update(frame.starDt, settings);
+		this.group.position.copy(frame.origin).negate();
 		this.surface.rotation.y = clocks.starSpin * 0.012;
 		this.surface.updateMatrixWorld();
 		this.toStar.setFromMatrix4(this.surface.matrixWorld).multiplyScalar(1 / this.radius).transpose();
@@ -135,7 +137,7 @@ export class StarBody {
 		this.corona.visible = !cheap;
 		this.glow.visible = cheap;
 		// Coronae of small, distant stars need fewer samples.
-		const pixels = pixelRadius(this.radius, frame.camera.position.length(), frame);
+		const pixels = pixelRadius(this.radius, frame.camera.position.distanceTo(this.group.position), frame);
 		set(this.corona.material, { ...common, uSteps: Math.round(CORONA_STEPS[settings.coronaDetail] * clamp(pixels / 60, 0.4, 1)) });
 		set(this.glow.material, { uFade: fade });
 

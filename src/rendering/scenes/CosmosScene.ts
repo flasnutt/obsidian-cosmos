@@ -17,6 +17,8 @@ export interface CosmosScene {
 	readonly node: SceneNode;
 	/** What the camera turns around when nothing is selected. */
 	readonly centre: Vector3;
+	/** Draw relative to the camera's target, for scenes too large for the precision of the GPU. */
+	readonly floating?: boolean;
 	/** Radius that contains everything of interest. */
 	readonly radius: number;
 	/** Distance from which the whole scene is seen well. */

@@ -26,11 +26,15 @@ import {
 	type IUniform,
 	type WebGLRenderer,
 } from 'three';
+import { equatorialDirection, type BodyId } from '../data/solarSystem';
 import type { Archetype, GalaxyTraits } from '../types';
 import { Random, clamp } from '../utils/MathUtils';
 import { GALAXY_MAP_FRAGMENT } from './shaders/galaxy';
 import { NOISE } from './shaders/noise';
 import { PLANET_BAKE_FRAGMENT } from './shaders/planetSurface';
+import { GROUNDS, REAL_LOOKS } from './RealLooks';
+import { decodeMap, type MapName } from './RealMaps';
+import { REAL_BAKE_FRAGMENT } from './shaders/realSurface';
 import { SKY_BAKE_FRAGMENT } from './shaders/sky';
 
 export const QUAD_VERTEX = /* glsl */ `
@@ -136,6 +140,14 @@ const seedVector = (seed: number): Vector3 => {
 	return new Vector3(rng.range(-50, 50), rng.range(-50, 50), rng.range(-50, 50));
 };
 
+/** Pole of the galactic band in the sky of a system, and the direction of the galaxy's centre. */
+export function skyFrame(seed: number): { axis: Vector3; core: Vector3 } {
+	const rng = new Random(seed);
+	const axis = new Vector3(rng.range(-0.5, 0.5), 1, rng.range(-0.6, 0.6)).normalize();
+	const core = new Vector3(rng.range(-1, 1), 0, rng.range(-1, 1)).cross(axis).normalize();
+	return { axis, core };
+}
+
 interface Job {
 	run: () => void;
 	priority: number;
@@ -155,7 +167,7 @@ export class TextureGenerator {
 	private readonly helpers = {
 		noise: quadMaterial(NOISE_BAKE_FRAGMENT, { uZ: { value: 0 } }),
 		copy: quadMaterial(`varying vec2 vUv; uniform sampler2D uMap; void main() { gl_FragColor = texture2D(uMap, vUv); }`, { uMap: { value: null } }),
-		galaxy: quadMaterial(GALAXY_MAP_FRAGMENT, valueless('uSeed', 'uType', 'uArms', 'uPitch', 'uBulge', 'uDust', 'uWarmth')),
+		galaxy: quadMaterial(GALAXY_MAP_FRAGMENT, valueless('uSeed', 'uType', 'uArms', 'uPitch', 'uBulge', 'uDust', 'uWarmth', 'uBar', 'uContrast', 'uPatch', 'uBirth', 'uRing', 'uRingWidth', 'uLopsided', 'uCompanion')),
 		sky: new ShaderMaterial({
 			side: BackSide,
 			depthTest: false,
@@ -186,7 +198,12 @@ export class TextureGenerator {
 	 * next frame: `interval` milliseconds. More is done while frames stay short.
 	 */
 	work(interval: number): void {
-		if (this.jobs.length === 0) return;
+		if (this.jobs.length === 0) {
+			// Decoded source maps are large. Once nothing needs them for a while they are let go.
+			if (this.decoded.size > 0 && ++this.quiet > 900) this.releaseMaps();
+			return;
+		}
+		this.quiet = 0;
 		this.batch = clamp(interval > 30 ? this.batch * 0.5 : interval < 20 ? this.batch + 0.25 : this.batch, 1, 8);
 		this.jobs.sort((a, b) => a.priority - b.priority);
 		for (let i = 0; i < Math.floor(this.batch); i++) this.jobs.shift()?.run();
@@ -229,17 +246,33 @@ export class TextureGenerator {
 		const height = Math.min(width, this.maxSize) / 2;
 		void this.planetMaterial(kind).then((material) => {
 			if (cancelled || this.disposed) return;
-			const maps: PlanetMaps = { color: this.planetTarget(height), normal: this.planetTarget(height) };
-			const strips = Math.max(1, Math.round((height * height) / (256 * 512)));
 			const rng = new Random(seed + 77);
-			const values = {
+			this.paint(material, height, priority, () => cancelled, done, {
 				uSeed: seedVector(seed),
 				uTune: new Vector4(rng.next(), rng.next(), rng.next(), rng.next()),
+			});
+		});
+		return () => (cancelled = true);
+	}
+
+	/** Fills colour and normal map in strips over several frames. */
+	private paint(
+		material: ShaderMaterial,
+		height: number,
+		priority: number,
+		isCancelled: () => boolean,
+		done: (maps: PlanetMaps) => void,
+		looks: Record<string, unknown>,
+	): void {
+			const maps: PlanetMaps = { color: this.planetTarget(height), normal: this.planetTarget(height) };
+			const strips = Math.max(1, Math.round((height * height) / (256 * 512)));
+			const values = {
+				...looks,
 				uOctaves: height >= 1024 ? 10 : height >= 512 ? 9 : 8,
 			};
 			for (let i = 0; i < strips; i++) {
 				this.enqueue(priority, () => {
-					if (cancelled || this.disposed) {
+					if (isCancelled() || this.disposed) {
 						disposeMaps(maps);
 						return;
 					}
@@ -255,15 +288,77 @@ export class TextureGenerator {
 					if (i === strips - 1) done(maps);
 				});
 			}
+	}
+
+	/** Paints a real world from its spacecraft map, adding detail finer than the map. */
+	realPlanet(id: BodyId, seed: number, width: number, priority: number, done: (maps: PlanetMaps) => void): () => void {
+		let cancelled = false;
+		const look = REAL_LOOKS[id];
+		const height = Math.min(width, this.maxSize) / 2;
+		void Promise.all([this.realMaterial(), look.map && this.map(look.map), look.relief && this.map(look.relief)]).then(([material, map, relief]) => {
+			if (cancelled || this.disposed) return;
+			const image = map ? (map.image as { width: number }) : null;
+			const rng = new Random(seed + 77);
+			this.paint(material, height, priority, () => cancelled, done, {
+				uMap: map || BLACK,
+				uRelief: relief || BLACK,
+				uHasRelief: relief ? 1 : 0,
+				uMapSize: image?.width ?? 1024,
+				uGround: GROUNDS.indexOf(look.ground),
+				uGrain: look.grain,
+				uBump: look.bump,
+				uTintA: new Vector3(...(look.tints?.[0] ?? [0, 0, 0])),
+				uTintB: new Vector3(...(look.tints?.[1] ?? [0, 0, 0])),
+				uSeed: seedVector(seed),
+				uTune: new Vector4(rng.next(), rng.next(), rng.next(), rng.next()),
+			});
 		});
 		return () => (cancelled = true);
+	}
+
+	private realReady: Promise<ShaderMaterial> | null = null;
+	private realMaterial(): Promise<ShaderMaterial> {
+		if (!this.realReady) {
+			const names = ['uMap', 'uRelief', 'uHasRelief', 'uMapSize', 'uGround', 'uGrain', 'uBump', 'uTintA', 'uTintB', 'uSeed', 'uTune', 'uOctaves', 'uPass'];
+			const material = quadMaterial(REAL_BAKE_FRAGMENT, valueless(...names));
+			this.realReady = this.pass.compile(this.renderer, material).then(() => material);
+		}
+		return this.realReady;
+	}
+
+	private quiet = 0;
+	private releaseMaps(): void {
+		for (const [name, texture] of this.decoded) {
+			// City lights are read every frame.
+			if (name === 'night') continue;
+			void texture.then((t) => t.dispose());
+			this.decoded.delete(name);
+		}
+	}
+
+	private readonly decoded = new Map<MapName, Promise<Texture>>();
+	private map(name: MapName): Promise<Texture> {
+		let texture = this.decoded.get(name);
+		if (!texture) this.decoded.set(name, (texture = decodeMap(name)));
+		return texture;
+	}
+
+	/** Compiles the shader for real worlds, so they do not appear one by one. */
+	async prepareReal(): Promise<void> {
+		await this.realMaterial();
+	}
+
+	/** Lights of Earth's cities at night. */
+	lights(): Promise<Texture> {
+		return this.map('night');
 	}
 
 	/** Surfaces shared by all moons; combined with rotation and tint they rarely repeat visibly. */
 	async moonMaps(width: number): Promise<MoonMaps> {
 		const size = Math.min(width, this.maxSize);
 		if (this.moons?.size === size) return this.moons.maps;
-		const kinds: Archetype[] = ['cratered', 'cratered', 'frozen', 'cratered', 'desert', 'cratered', 'frozen', 'cratered'];
+		// Notes borrow the faces of real moons.
+		const kinds: BodyId[] = ['moon', 'rhea', 'ganymede', 'callisto', 'europa', 'dione', 'triton', 'mimas', 'umbriel', 'tethys', 'titania', 'mercury'];
 		const options = {
 			type: UnsignedByteType,
 			format: RGBAFormat,
@@ -281,7 +376,7 @@ export class TextureGenerator {
 			kinds.map(
 				(kind, layer) =>
 					new Promise<void>((resolve) => {
-						this.planet(kind, 9000 + layer * 13, size, 1, (maps) => {
+						this.realPlanet(kind, 9000 + layer * 13, size, 1, (maps) => {
 							for (const [target, map] of [[color, maps.color], [normal, maps.normal]] as const) {
 								set(copy, { uMap: map.texture });
 								target.texture.generateMipmaps = layer === kinds.length - 1;
@@ -333,11 +428,13 @@ export class TextureGenerator {
 	}
 
 	/** The far background of a scene. */
-	sky(seed: number, look: { band: number; dust: number; gas: number }): WebGLCubeRenderTarget {
+	sky(seed: number, look: { band: number; dust: number; gas: number; real?: boolean }): WebGLCubeRenderTarget {
 		const target = new WebGLCubeRenderTarget(Math.min(1024, this.maxSize), { type: HalfFloatType, generateMipmaps: false, minFilter: LinearFilter, depthBuffer: false });
-		const rng = new Random(seed);
-		const axis = new Vector3(rng.range(-0.5, 0.5), 1, rng.range(-0.6, 0.6)).normalize();
-		const core = new Vector3(rng.range(-1, 1), 0, rng.range(-1, 1)).cross(axis).normalize();
+		const { axis, core } = skyFrame(seed);
+		if (look.real) {
+			axis.set(...equatorialDirection(192.859, 27.128));
+			core.set(...equatorialDirection(266.405, -28.936));
+		}
 		const material = this.helpers.sky;
 		set(material, { uSeed: seedVector(seed), uAxis: axis, uCore: core, uBand: look.band, uDust: look.dust, uGas: look.gas });
 		const scene = new Scene();
@@ -351,10 +448,10 @@ export class TextureGenerator {
 
 	/** Face-on map of a galaxy: starlight in rgb, dust in alpha. The disc is later given thickness by ray marching. */
 	galaxyMap(traits: GalaxyTraits, seed: number, width: number, target?: WebGLRenderTarget, layer = 0): WebGLRenderTarget {
-		const size = Math.min(width, this.maxSize);
+		const size = Math.min(width, this.maxSize * 2);
 		const output =
 			target ??
-			new WebGLRenderTarget(size, size, { type: HalfFloatType, format: RGBAFormat, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, generateMipmaps: true, depthBuffer: false });
+			new WebGLRenderTarget(size, size, { type: UnsignedByteType, anisotropy: 8, format: RGBAFormat, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, generateMipmaps: true, depthBuffer: false });
 		const material = this.helpers.galaxy;
 		set(material, {
 			uSeed: seedVector(seed),
@@ -364,6 +461,14 @@ export class TextureGenerator {
 			uBulge: traits.bulge,
 			uDust: traits.dust,
 			uWarmth: traits.warmth,
+			uBar: traits.bar,
+			uContrast: traits.contrast,
+			uPatch: traits.patchiness,
+			uBirth: traits.starBirth,
+			uRing: traits.ring,
+			uRingWidth: traits.ringWidth,
+			uLopsided: traits.lopsided,
+			uCompanion: traits.companion,
 		});
 		this.pass.render(this.renderer, material, output, layer);
 		this.renderer.setRenderTarget(null);
@@ -373,6 +478,7 @@ export class TextureGenerator {
 	/** Forgets cached textures. They are painted again on demand. */
 	clear(): void {
 		this.disposeMoons();
+		this.releaseMaps();
 	}
 
 	dispose(): void {
@@ -380,6 +486,7 @@ export class TextureGenerator {
 		this.jobs.length = 0;
 		this.clear();
 		this.noise?.dispose();
+		void this.realReady?.then((material) => material.dispose());
 		for (const material of Object.values(this.helpers)) material.dispose();
 		for (const material of this.planetMaterials.values()) void material.then((m) => m.dispose());
 		this.pass.dispose();

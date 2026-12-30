@@ -4,7 +4,6 @@ import {
 	BufferAttribute,
 	BufferGeometry,
 	DynamicDrawUsage,
-	HalfFloatType,
 	InstancedBufferAttribute,
 	InstancedBufferGeometry,
 	LinearFilter,
@@ -16,12 +15,14 @@ import {
 	RGBAFormat,
 	ShaderMaterial,
 	SphereGeometry,
+	UnsignedByteType,
 	Vector3,
 	WebGLArrayRenderTarget,
+	type Texture,
 	type WebGLRenderTarget,
 } from 'three';
 import type { GalaxyNode, GalaxyTraits } from '../types';
-import { Random, TAU, armAngle, blackbody, clamp } from '../utils/MathUtils';
+import { Random, TAU, armAngle, blackbody, clamp, smoothstep } from '../utils/MathUtils';
 import { set } from './TextureGenerator';
 import { PREMULTIPLIED, pixelRadius } from './PlanetRenderer';
 import type { Frame } from './Renderer';
@@ -38,10 +39,10 @@ export class GalaxyBody {
 	readonly stars: Points<BufferGeometry, ShaderMaterial>;
 	private map: WebGLRenderTarget;
 	private readonly inverse = new Matrix4();
-	private static readonly STARS = 70000;
+	private static readonly STARS = 110000;
 
-	constructor(node: GalaxyNode, textures: TextureGenerator, readonly radius: number) {
-		this.map = textures.galaxyMap(node.traits, node.seed, 2048);
+	constructor(node: GalaxyNode, textures: TextureGenerator, noise: Texture, readonly radius: number) {
+		this.map = textures.galaxyMap(node.traits, node.seed, 4096);
 		this.mesh = new Mesh(
 			new SphereGeometry(1.12, 48, 32),
 			new ShaderMaterial({
@@ -53,6 +54,10 @@ export class GalaxyBody {
 					uInverse: { value: this.inverse },
 					uMap: { value: this.map.texture },
 					uRound: { value: roundness(node.traits) },
+					uBulge: { value: node.traits.bulge },
+					uJet: { value: node.traits.jet },
+					uNoise: { value: noise },
+					uClose: { value: 0 },
 					uGain: { value: 1 },
 					uDustAmount: { value: 1 },
 					uFade: { value: 1 },
@@ -75,23 +80,29 @@ export class GalaxyBody {
 		for (let i = 0; i < count; i++) {
 			let x: number, y: number, z: number;
 			let young = false;
-			const bulge = rng.next() < (traits.type === 'elliptical' ? 1 : 0.16);
-			if (bulge) {
+			const { type, arms, pitch, bar, ring, ringWidth, starBirth, lopsided } = traits;
+			const inBulge = rng.next() < (type === 'elliptical' ? 1 : clamp(0.05 + traits.bulge * 0.22, 0, 0.6));
+			if (inBulge) {
 				const d = rng.direction();
-				const r = (traits.type === 'elliptical' ? 0.32 : 0.09) * -Math.log(1 - rng.next() * 0.96);
+				const r = (type === 'elliptical' ? 0.26 : 0.035 + traits.bulge * 0.075) * -Math.log(1 - rng.next() * 0.985);
 				[x, y, z] = [d[0] * r, d[1] * r * 0.65, d[2] * r];
-			} else if (traits.type === 'irregular') {
-				[x, y, z] = [rng.gaussian() * 0.33, rng.gaussian() * 0.05, rng.gaussian() * 0.28];
+			} else if (type === 'irregular') {
+				[x, y, z] = [rng.gaussian() * 0.33, rng.gaussian() * 0.035, rng.gaussian() * 0.28];
 				young = rng.next() < 0.4;
 			} else {
-				const r = clamp(-0.30 * Math.log(1 - rng.next() * 0.95), 0.04, 1);
-				const onArm = traits.type !== 'lenticular' && rng.next() < 0.68;
-				const a = onArm ? armAngle(r, traits.pitch) + (Math.floor(rng.next() * traits.arms) * TAU) / traits.arms + rng.gaussian() * 0.24 : rng.next() * TAU;
-				[x, y, z] = [Math.cos(a) * r, rng.gaussian() * 0.014 * (1 + r), Math.sin(a) * r];
-				young = onArm && rng.next() < 0.45;
+				const inRing = ring > 0 && rng.next() < 0.45;
+				const r = inRing ? ring + rng.gaussian() * ringWidth * 0.7 : clamp(-0.28 * Math.log(1 - rng.next() * 0.96), 0.04, 1);
+				const onArm = !inRing && type !== 'lenticular' && r > bar && rng.next() < 0.3 + 0.5 * traits.contrast;
+				const a = onArm ? armAngle(r, pitch) + (Math.floor(rng.next() * arms) * TAU) / arms + rng.gaussian() * (0.12 + 0.16 * traits.patchiness) : rng.next() * TAU;
+				[x, y, z] = [Math.cos(a) * r, rng.gaussian() * 0.008 * (1 + r), Math.sin(a) * r];
+				young = (onArm || inRing) && rng.next() < 0.2 + 0.4 * starBirth;
+				// The map is skewed the same way.
+				const skew = 1 - lopsided * 0.08 * (x * 0.86 - z * 0.5);
+				x *= skew;
+				z *= skew;
 			}
 			place.set([x * this.radius, y * this.radius, z * this.radius], i * 3);
-			const light = Math.min(0.17 * (1 - rng.next()) ** -0.6, 4);
+			const light = Math.min(0.10 * (1 - rng.next()) ** -0.62, 3);
 			const [r, g, b] = blackbody(young ? rng.range(8000, 20000) : rng.range(3300, 6200));
 			color.set([r * light, g * light, b * light], i * 3);
 		}
@@ -119,21 +130,25 @@ void main() {
 		return points;
 	}
 
-	update(frame: Frame): void {
+	update(frame: Frame, focus: Vector3): void {
 		const { settings } = frame;
+		// Up close the glow of a galaxy resolves into single stars with dark space between them.
+		const inside = 1 - smoothstep(0.05, 0.9, frame.camera.position.distanceTo(focus) / this.radius);
 		this.mesh.updateMatrixWorld();
 		this.inverse.copy(this.mesh.matrixWorld).invert();
 		this.mesh.visible = settings.galaxyVisibility > 0;
 		const distance = frame.camera.position.length();
 		const pixels = pixelRadius(this.radius, distance, frame);
 		set(this.mesh.material, {
-			uSteps: settings.disableExpensive ? 20 : Math.max(24, frame.marchSteps),
-			uGain: 0.42 * settings.galaxyVisibility,
+			uSteps: settings.disableExpensive ? 20 : Math.max(28, Math.round(frame.marchSteps * 1.2)),
+			uGain: 0.95 * settings.galaxyVisibility * (1 - 0.90 * inside),
+			// Fine structure fades in as the camera comes down to the disc.
+			uClose: settings.disableExpensive ? 0 : clamp((pixels / frame.pixelHeight - 0.9) * 0.5, 0, 1),
 			uDustAmount: settings.darkDust,
-			uLod: clamp(Math.log2(this.map.width / 2.2 / Math.max(pixels, 1)) - 0.7, 0, 6),
+			uLod: clamp(Math.log2(this.map.width / 2.2 / Math.max(pixels, 1)) - 1, 0, 7),
 		});
 		this.stars.geometry.setDrawRange(0, Math.round((GalaxyBody.STARS / 2) * settings.galaxyStarDensity));
-		set(this.stars.material, { uScale: Math.max(0.8, frame.pixelHeight / 1000), uGain: settings.galaxyVisibility });
+		set(this.stars.material, { uScale: Math.max(0.8, frame.pixelHeight / 1000), uGain: settings.galaxyVisibility * (1 + 1.6 * inside) });
 	}
 
 	dispose(): void {
@@ -146,29 +161,31 @@ void main() {
 }
 
 const FIELD_VERTEX = /* glsl */ `
-attribute vec4 aPlace, aTurn, aLook, aExtra;
+attribute vec4 aPlace, aTurn, aLook, aExtra; attribute float aBulge; varying float vBulge;
 varying vec3 vLocal, vEye; varying vec4 vLook; varying vec3 vTint; flat varying int vSteps; varying float vLod;
 vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
 	vLook = aLook; vTint = aExtra.rgb; vSteps = int(aExtra.a);
+	vBulge = aBulge;
 	vLocal = position;
 	vEye = turn(vec4(-aTurn.xyz, aTurn.w), (cameraPosition - aPlace.xyz) / aPlace.w);
-	vLod = clamp(log2(512.0 / 2.2 / max(aLook.w, 1.0)), 0.0, 6.0);
+	vLod = clamp(log2(1024.0 / 2.2 / max(aLook.w, 1.0)), 0.0, 6.0);
 	gl_Position = projectionMatrix * viewMatrix * vec4(aPlace.xyz + turn(aTurn, position) * aPlace.w, 1.0);
 }`;
 const FIELD_FRAGMENT = /* glsl */ `
 precision highp sampler2DArray;
 uniform sampler2DArray uMaps; uniform float uGain, uDustAmount, uFade;
-varying vec3 vLocal, vEye; varying vec4 vLook; varying vec3 vTint; flat varying int vSteps; varying float vLod;
+varying float vBulge; varying vec3 vLocal, vEye; varying vec4 vLook; varying vec3 vTint; flat varying int vSteps; varying float vLod;
 ${NOISE}
 ${galaxyMarch('textureLod(uMaps, vec3(p.xz / 2.2 + 0.5, vLook.x), vLod)')}
 void main() {
-	vec4 g = marchGalaxy(vEye, normalize(vLocal - vEye), vLook.y, vSteps, dither(gl_FragCoord.xy), uDustAmount, 0.0);
+	vec4 g = marchGalaxy(vEye, normalize(vLocal - vEye), vLook.y, vBulge, vSteps, dither(gl_FragCoord.xy), uDustAmount);
 	if (g.a < 0.0005 && luma(g.rgb) < 0.0004) discard;
 	gl_FragColor = vec4(g.rgb * vTint * uGain, g.a) * vLook.z * uFade;
 }`;
 
 const MAP_LAYERS = 20;
+const SIZE = 1024;
 
 interface FieldGalaxy {
 	node: GalaxyNode;
@@ -191,8 +208,8 @@ export class GalaxyField {
 		private readonly textures: TextureGenerator,
 		private readonly unit: number,
 	) {
-		this.maps = new WebGLArrayRenderTarget(512, 512, MAP_LAYERS, {
-			type: HalfFloatType,
+		this.maps = new WebGLArrayRenderTarget(SIZE, SIZE, MAP_LAYERS, {
+			type: UnsignedByteType,
 			format: RGBAFormat,
 			minFilter: LinearMipmapLinearFilter,
 			magFilter: LinearFilter,
@@ -220,6 +237,8 @@ export class GalaxyField {
 		for (const node of nodes) {
 			const known = this.galaxies.get(node.id);
 			if (known) {
+				// A galaxy that changes its nature is painted anew.
+				if (known.node.traits.model !== node.traits.model || known.node.traits.type !== node.traits.type) this.paint(node, known.layer);
 				known.node = node;
 				known.leaving = false;
 				continue;
@@ -229,9 +248,13 @@ export class GalaxyField {
 		this.reserve(this.galaxies.size);
 	}
 
+	private paint(node: GalaxyNode, layer: number): void {
+		this.textures.galaxyMap(node.traits, node.seed, SIZE, this.maps, layer);
+	}
+
 	private layerFor(node: GalaxyNode): number {
 		if (this.painted < MAP_LAYERS) {
-			this.textures.galaxyMap(node.traits, node.seed, 512, this.maps, this.painted);
+			this.paint(node, this.painted);
 			return this.painted++;
 		}
 		const same = [...this.galaxies.values()].filter((galaxy) => galaxy.node.traits.type === node.traits.type);
@@ -266,12 +289,14 @@ export class GalaxyField {
 			const [r, g, b] = blackbody(6900 - traits.warmth * 1500);
 			const steps = settings.disableExpensive ? 10 : clamp(Math.round((pixels / 160) * frame.marchSteps), 10, frame.marchSteps);
 			extra.setXYZW(count, r, g * 1.02, b * 1.08, steps);
+			this.bulges?.setX(count, traits.bulge);
 			count++;
 		}
+		if (this.bulges) this.bulges.needsUpdate = true;
 		for (const attribute of this.attributes) attribute.needsUpdate = true;
 		this.mesh.geometry.instanceCount = count;
 		this.mesh.visible = count > 0 && settings.galaxyVisibility > 0;
-		set(this.mesh.material, { uGain: 0.5 * settings.galaxyVisibility, uDustAmount: settings.darkDust });
+		set(this.mesh.material, { uGain: 1.05 * settings.galaxyVisibility, uDustAmount: settings.darkDust });
 	}
 
 	private reserve(count: number): void {
@@ -287,8 +312,11 @@ export class GalaxyField {
 			geometry.setAttribute(name, attribute);
 			return attribute;
 		});
+		this.bulges = new InstancedBufferAttribute(new Float32Array(this.capacity), 1).setUsage(DynamicDrawUsage);
+		geometry.setAttribute('aBulge', this.bulges);
 		this.mesh.geometry = geometry;
 	}
+	private bulges: InstancedBufferAttribute | null = null;
 
 	dispose(): void {
 		this.maps.dispose();

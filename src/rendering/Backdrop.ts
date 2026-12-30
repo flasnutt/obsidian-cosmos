@@ -1,5 +1,7 @@
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Mesh, PlaneGeometry, Points, ShaderMaterial, type Scene, type WebGLCubeRenderTarget } from 'three';
 import type { CosmosSettings } from '../settings/SettingsTypes';
+import { BRIGHT_STARS } from '../data/brightStars';
+import { equatorialDirection } from '../data/solarSystem';
 import { Random, blackbody } from '../utils/MathUtils';
 import { set } from './TextureGenerator';
 import type { Frame } from './Renderer';
@@ -12,6 +14,8 @@ export interface BackdropLook {
 	stars: number;
 	/** Faint smudges of distant galaxies. */
 	galaxies: number;
+	/** The sky as seen from Earth: real constellations and the Milky Way in its true place. */
+	real?: boolean;
 }
 
 const MAX_STARS = 44000;
@@ -57,6 +61,15 @@ export class Backdrop {
 			const [r, g, b] = blackbody(isGalaxy ? rng.range(4200, 8000) : rng.weighted([[3600, 3], [4800, 4], [6200, 4], [8500, 3], [14000, 1]] as const) * rng.range(0.85, 1.15));
 			color.set([r, g, b].map((v) => (0.35 + 0.65 * v) * light), i * 4);
 			color[i * 4 + 3] = isGalaxy ? rng.range(1.6, 4.5) : 0;
+			const real = look.real ? BRIGHT_STARS[i] : undefined;
+			if (real) {
+				const [ra, dec, magnitude, index] = real;
+				place.set(equatorialDirection(ra * 15, dec), i * 3);
+				// Ballesteros' formula turns the colour index into a temperature.
+				const kelvin = 4600 * (1 / (0.92 * index + 1.7) + 1 / (0.92 * index + 0.62));
+				const own = 2.3 * 10 ** (-0.4 * magnitude * 0.85);
+				color.set([...blackbody(kelvin).map((v) => (0.25 + 0.75 * v) * own), 0], i * 4);
+			} else if (look.real && !isGalaxy) for (let k = 0; k < 3; k++) color[i * 4 + k] = Math.min(color[i * 4 + k] as number, 0.16);
 		}
 		const geometry = new BufferGeometry();
 		geometry.setAttribute('position', new BufferAttribute(place, 3));
@@ -100,7 +113,7 @@ void main() { vec2 p = gl_PointCoord * 2.0 - 1.0; float r2 = dot(p, p); if (r2 >
 		if (wanted === this.painted) return;
 		this.painted = wanted;
 		const previous = this.cube;
-		this.cube = this.textures.sky(this.look.seed, { band: this.look.band * settings.galaxyVisibility, dust: settings.darkDust, gas: settings.nebulaVisibility });
+		this.cube = this.textures.sky(this.look.seed, { band: this.look.band * settings.galaxyVisibility, dust: settings.darkDust, gas: settings.nebulaVisibility, real: this.look.real });
 		previous?.dispose();
 		set(this.sky.material, { uSky: this.cube.texture });
 	}
